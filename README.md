@@ -1,0 +1,79 @@
+# nelvo
+
+基于 pnpm workspace 和 TypeScript 的 monorepo。
+
+## 环境要求
+
+- Node.js >= 22.13.0
+- pnpm 11.24.0（由根目录 `packageManager` 字段指定）
+
+## 目录结构
+
+```text
+apps/                 # 应用，每个子目录是独立 workspace 包
+packages/             # 共享库，每个子目录是独立 workspace 包
+package.json          # 根目录脚本和开发依赖
+pnpm-workspace.yaml   # workspace 包路径
+tsconfig.base.json    # 共享 TypeScript 编译配置
+eslint.config.mjs     # 共享 ESLint 检查配置
+pnpm-lock.yaml        # 依赖锁文件
+```
+
+## 常用命令
+
+```sh
+pnpm install
+pnpm dev
+pnpm build
+pnpm typecheck
+pnpm test
+pnpm lint
+pnpm lint:fix
+```
+
+`dev`、`build`、`typecheck` 和 `test` 执行各 workspace 包中的同名脚本；没有定义对应脚本的包会被跳过。
+
+## 测试
+
+`@nelvo/llm` 和 `@nelvo/agent` 使用 Node.js 内置的 `node:test` 和 `node:assert/strict`。测试文件放在对应包的 `test/` 下，命名为 `*.test.ts`。测试脚本直接加载 TypeScript 文件，类型检查仍由 `tsc` 执行。
+
+```sh
+pnpm test
+pnpm --filter @nelvo/llm test
+pnpm --filter @nelvo/agent test
+```
+
+## 代码检查
+
+`lint` 和 `lint:fix` 在根目录使用统一安装的 ESLint，检查整个 workspace 的 JavaScript 和 TypeScript 文件，子包无需重复安装或配置。共享 flat config 为 JavaScript 启用 ESLint 推荐规则，为 TypeScript 6.0.x 额外启用 typescript-eslint 推荐规则，warning 也会导致命令失败；忽略 `node_modules/`、`dist/`、`build/` 和 `coverage/`。`lint:fix` 自动修复可修复的问题，其余问题需要手动处理。当前不启用依赖类型信息的 lint 规则，类型检查仍通过 `pnpm typecheck` 执行。
+
+## 添加 workspace 包
+
+在 `apps/<应用名>` 或 `packages/<库名>` 下创建 `package.json`，使用唯一包名（例如 `@nelvo/shared`）。采用 ESM 的包应设置 `"type": "module"`。
+
+在包的 `tsconfig.json` 中继承共享配置，并按应用框架或构建工具覆盖配置：
+
+```json
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"]
+}
+```
+
+基础配置采用 NodeNext，适用于 Node.js 模块；浏览器应用可根据框架要求覆盖 `module` 和 `moduleResolution`。各包可定义 `build` 为 `tsc -p tsconfig.json`、`typecheck` 为 `tsc -p tsconfig.json --noEmit`。
+
+引用内部包时使用 workspace 协议：
+
+```json
+{
+  "dependencies": {
+    "@nelvo/shared": "workspace:*"
+  }
+}
+```
+
+添加包或修改依赖后执行 `pnpm install` 更新锁文件。可通过 `pnpm --filter @nelvo/shared build` 单独构建指定包。
