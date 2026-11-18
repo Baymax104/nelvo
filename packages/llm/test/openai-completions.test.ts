@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Type } from "@sinclair/typebox";
-import { OpenaiCompletionsAdapter } from "../src/api/openai-completions.ts";
-import type { Context, Model, StreamEvent } from "../src/types.ts";
+import { stream } from "../src/index.ts";
+import type { Context, Model, StreamEvent } from "../src/index.ts";
 
 const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
 const model: Model = {
@@ -15,11 +15,10 @@ const integrationOptions = {
     skip: apiKey ? false : "未设置 DEEPSEEK_API_KEY",
     timeout: 60_000,
 };
-const adapter = new OpenaiCompletionsAdapter();
 
 async function readStream(context: Context) {
     const events: StreamEvent[] = [];
-    for await (const event of adapter.stream(model, context, { apiKey })) {
+    for await (const event of stream(model, context, { apiKey })) {
         if (event.type === "error") {
             throw event.error;
         }

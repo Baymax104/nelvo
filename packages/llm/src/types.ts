@@ -42,19 +42,21 @@ export type AssistantMessage = {
 export type Message = HumanMessage | AssistantMessage | ToolResult
 
 
-export type Tool<Schema extends TSchema = TSchema> = {
+export type ToolDefinition<Parameter extends TSchema = TSchema> = {
     name: string
     description: string
-    parameters: Schema
+    parameters: Parameter
 }
 
 export type Context = {
     systemPrompt?: string
     messages: Message[]
-    tools?: Tool[]
+    tools?: ToolDefinition[]
 }
 
-export type Api = "openai-completions" | "openai-responses"
+export type Api =
+    | "openai-completions"
+    | "openai-responses"
 
 export type Model = {
     id: string
@@ -86,6 +88,5 @@ export type StreamOptions = {
     maxTokens?: number
 }
 
-export interface ApiAdapter {
-    stream(model: Model, context: Context, options?: StreamOptions): AsyncGenerator<StreamEvent>
-}
+export type StreamFunction =
+    (model: Model, context: Context, options?: StreamOptions) => AsyncGenerator<StreamEvent>
