@@ -105,46 +105,46 @@ export async function runAgentTurn(
 
 async function executeAgentTools(executions: ToolExecution[], emit: AgentEventEmitter): Promise<ToolResult[]> {
     const isSequential = executions.some(it => it.tool?.executeMode === "sequential")
-    return isSequential ? executeSequentialTools(executions, emit) : executeParallelTools(executions, emit)
-}
-
-
-async function executeSequentialTools(executions: ToolExecution[], emit: AgentEventEmitter): Promise<ToolResult[]> {
     const results: ToolResult[] = []
-    for (const execution of executions) {
-        const {tool, toolCall} = execution
-        await emit({type: "tool_execute_start", toolCall})
-        let toolResult: ToolResult
-        try {
-            if (!tool) {
-                throw new Error(`No such tool ${toolCall.name} was found.`)
-            }
-            const args: unknown = structuredClone(toolCall.arguments)
-            Value.Assert(tool.parameters, args)
-            const result = await tool.execute(args, {
-                onUpdate: async progress => await emit({type: "tool_execute_update", toolCall, progress}),
-            })
-            toolResult = {
-                toolCallId: toolCall.id,
-                role: "tool" as const,
-                content: result.content,
-                isError: result.isError,
-            }
-        } catch (e) {
-            const error = e instanceof Error ? e : new Error(String(e))
-            toolResult = {
-                toolCallId: toolCall.id,
-                role: "tool" as const,
-                content: error.message,
-                isError: true,
-            }
+    if (isSequential) {
+        for (const execution of executions) {
+            results.push(await executeSingleTool(execution, emit))
         }
-        results.push(toolResult)
-        await emit({type: "tool_execute_end", toolCall, toolResult})
+    } else {
+        const tasks = executions.map(async execution => executeSingleTool(execution, emit))
+        results.push(...(await Promise.all(tasks)))
     }
     return results
 }
 
-async function executeParallelTools(executions: ToolExecution[], emit: AgentEventEmitter): Promise<ToolResult[]> {
-    return []
+async function executeSingleTool(execution: ToolExecution, emit: AgentEventEmitter): Promise<ToolResult> {
+    const {tool, toolCall} = execution
+    await emit({type: "tool_execute_start", toolCall})
+    let toolResult: ToolResult
+    try {
+        if (!tool) {
+            throw new Error(`No such tool ${toolCall.name} was found.`)
+        }
+        const args: unknown = structuredClone(toolCall.arguments)
+        Value.Assert(tool.parameters, args)
+        const result = await tool.execute(args, {
+            onUpdate: async progress => await emit({type: "tool_execute_update", toolCall, progress}),
+        })
+        toolResult = {
+            toolCallId: toolCall.id,
+            role: "tool" as const,
+            content: result.content,
+            isError: result.isError,
+        }
+    } catch (e) {
+        const error = e instanceof Error ? e : new Error(String(e))
+        toolResult = {
+            toolCallId: toolCall.id,
+            role: "tool" as const,
+            content: error.message,
+            isError: true,
+        }
+    }
+    await emit({type: "tool_execute_end", toolCall, toolResult})
+    return toolResult
 }
