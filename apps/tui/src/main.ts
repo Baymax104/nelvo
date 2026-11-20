@@ -1,30 +1,15 @@
 import { matchesKey, ProcessTerminal, TuiMainScreen } from "@earendil-works/pi-tui"
-import { Agent } from "@nelvo/agent"
+import { AgentRuntime } from "@nelvo/runtime"
 import { attachAgent } from "./agent-adapter.ts"
 
-const apiKey = process.env.ZHIPU_API_KEY?.trim()
-
-if (!apiKey) {
-    console.error("请在项目根目录的 .env 中设置 ZHIPU_API_KEY。")
-    process.exitCode = 1
-} else if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    console.error("请在交互式终端中启动 Nelvo TUI。")
-    process.exitCode = 1
-} else {
-    const modelId = "glm-5.3"
-    const agent = new Agent({
-        model: {
-            id: modelId,
-            provider: "zhipu",
-            api: "openai-completions",
-            baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
-        },
-        systemPrompt: "",
-        tools: [],
-        options: {apiKey},
-    })
+async function main(): Promise<void> {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+        throw new Error("请在交互式终端中启动 Nelvo TUI。")
+    }
+    const runtime = new AgentRuntime(process.env.INIT_CWD ?? process.cwd())
+    const {agent, modelId, workDir} = await runtime.init()
     const tui = new TuiMainScreen(new ProcessTerminal())
-    const detach = attachAgent(tui, agent, {cwd: process.env.INIT_CWD ?? process.cwd(), modelId})
+    const detach = attachAgent(tui, agent, {cwd: workDir, modelId})
     tui.addInputListener(data => {
         if (!matchesKey(data, "ctrl+c")) return
         detach()
@@ -34,4 +19,12 @@ if (!apiKey) {
     })
     tui.terminal.clearScreen()
     tui.start()
+}
+
+try {
+    await main()
+} catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error(`Nelvo 启动失败 · ${message}`)
+    process.exitCode = 1
 }

@@ -193,6 +193,9 @@ importers:
       '@nelvo/agent':
         specifier: workspace:*
         version: link:../../packages/agent
+      '@nelvo/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
 
   packages/agent:
     dependencies:

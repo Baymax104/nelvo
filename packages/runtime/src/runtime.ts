@@ -13,14 +13,13 @@ import { loadSkills } from "./skills.ts"
 export class AgentRuntime {
     private readonly workDir: string
     private readonly configDir: string
-    private agent: Agent | undefined
 
     constructor(workDir: string, configDir: string = "~/.nelvo") {
         this.workDir = resolvePath(workDir)
         this.configDir = resolvePath(configDir, this.workDir)
     }
 
-    async init(): Promise<void> {
+    async init(): Promise<{agent: Agent; modelId: string; workDir: string}> {
         await requireDirectory(this.workDir)
         await ensureDirectory(this.configDir)
 
@@ -38,7 +37,7 @@ export class AgentRuntime {
         const tools = createTools(context)
         const systemPrompt = await initSystemPrompt(context, tools)
         const agentConfig: AgentConfig = {systemPrompt, model, tools, options}
-        this.agent = new Agent(agentConfig)
+        return {agent: new Agent(agentConfig), modelId: model.id, workDir: this.workDir}
     }
 
 

@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node --env-file-if-exists=../../.env src/main.ts",
+    "start": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.ts"
   },
   "dependencies": {
     "@earendil-works/pi-tui": "1.5.2",
-    "@nelvo/agent": "workspace:*"
+    "@nelvo/agent": "workspace:*",
+    "@nelvo/runtime": "workspace:*"
   }
 }
