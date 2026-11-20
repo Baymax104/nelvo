@@ -13,6 +13,31 @@ function chunk(delta: Record<string, unknown>, finishReason: string | null = nul
     };
 }
 
+test("缺失或空密钥在请求时抛出错误，环境变量不会补全密钥", async t => {
+    const variableNames = ["OPTIONS_API_KEY", "OPENAI_API_KEY"]
+    const previousValues = variableNames.map(name => process.env[name])
+    t.after(() => {
+        variableNames.forEach((name, index) => {
+            const previous = previousValues[index]
+            if (previous === undefined) {
+                delete process.env[name]
+            } else {
+                process.env[name] = previous
+            }
+        })
+    })
+    for (const name of variableNames) {
+        process.env[name] = "ignored-test-environment-key"
+    }
+    for (const options of [undefined, {}, {apiKey: undefined}, {apiKey: ""}, {apiKey: "   "}]) {
+        const events = stream({
+            id: "test", provider: "test", api: "openai-completions",
+            baseUrl: "http://127.0.0.1:1",
+        }, {systemPrompt: "", messages: [], tools: []}, options)
+        await assert.rejects(events.next(), /API key not found/)
+    }
+})
+
 // 使用本地 SSE 服务，验证公开入口、SDK 请求和事件组装的完整路径。
 async function collect(
     t: TestContext,

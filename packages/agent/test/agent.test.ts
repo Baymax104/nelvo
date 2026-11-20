@@ -20,6 +20,8 @@ test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID"
     await agent.prompt("第二问")
     assert.deepEqual(requests[1]?.messages.map(message => message.content),
         ["初始提示词", "历史消息", "第一问", "答复0", "第二问"])
+    assert.deepEqual(requests[1]?.messages.find(message => message.role === "assistant"),
+        { role: "assistant", content: "答复0" })
     const starts = events.filter(event => event.type === "run_start")
     assert.equal(starts.length, 2)
     assert.notEqual(starts[0]!.runId, starts[1]!.runId)

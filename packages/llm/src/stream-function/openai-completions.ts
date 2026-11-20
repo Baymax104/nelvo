@@ -43,7 +43,11 @@ function transformToOpenAIMessages(context: Context): OpenAI.Chat.Completions.Ch
                         }
                     })
 
-                messages.push({role: "assistant", content: textContent, tool_calls: toolBlocks})
+                messages.push({
+                    role: "assistant",
+                    content: textContent,
+                    ...(toolBlocks.length > 0 && {tool_calls: toolBlocks}),
+                })
                 break
             }
             default:
@@ -66,7 +70,7 @@ function transformToOpenAITools(context: Context): OpenAI.Chat.Completions.ChatC
 }
 
 function createOpenAIClient(model: Model, options?: StreamOptions): OpenAI {
-    const apiKey = options?.apiKey ?? process.env.OPTIONS_API_KEY
+    const apiKey = options?.apiKey?.trim()
     if (!apiKey) {
         throw new Error(`API key not found.`);
     }
