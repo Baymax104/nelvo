@@ -55,14 +55,14 @@ function transformToOpenAIMessages(context: Context): OpenAI.Chat.Completions.Ch
 }
 
 function transformToOpenAITools(context: Context): OpenAI.Chat.Completions.ChatCompletionTool[] {
-    return context.tools?.map(tool => ({
+    return context.tools.map(tool => ({
         type: "function",
         function: {
             name: tool.name,
             description: tool.description,
             parameters: tool.parameters,
         },
-    })) ?? []
+    }))
 }
 
 function createOpenAIClient(model: Model, options?: StreamOptions): OpenAI {

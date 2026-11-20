@@ -2,6 +2,7 @@ import type {
     AssistantMessage,
     Context,
     Message,
+    Model,
     StreamEvent,
     StreamOptions,
     ToolCall,
@@ -15,10 +16,10 @@ import type { Static, TSchema } from "@sinclair/typebox"
 export type MessageUpdateEvent = Extract<StreamEvent, { type: `text_${string}` | `toolcall_${string}` }>
 
 
-export type AgentEvent =
+export type LoopEvent =
     // agent run
     | { type: "run_start" }
-    | { type: "run_end"; newMessages: Message[]; finishReason: "completed" | "maxTurns" | "error" }
+    | { type: "run_end"; finishReason: "completed" | "maxTurns" | "error" }
 
     // agent turn
     | { type: "turn_start" }
@@ -26,7 +27,7 @@ export type AgentEvent =
     | { type: "turn_retry", retry: number }
 
     // message
-    | { type: "message_start" }
+    | { type: "message_start"; role: Message["role"] }
     | { type: "message_update"; event: MessageUpdateEvent }
     | { type: "message_end"; message: Message }
 
@@ -39,7 +40,7 @@ export type AgentEvent =
     | { type: "error", error: Error }
 
 
-export type AgentEventEmitter = EventListener<AgentEvent>
+export type LoopEventEmitter = EventListener<LoopEvent>
 
 export type AgentTool<
     Parameter extends TSchema = TSchema,
@@ -67,8 +68,8 @@ export type ToolExecuteResult<T> = {
     isError?: boolean
 }
 
-export type AgentContext = Omit<Context, "tools"> & {
-    tools?: AgentTool<any>[]
+export type LoopContext = Omit<Context, "tools"> & {
+    tools: AgentTool<any>[]
 }
 
 export type TurnResult = {
@@ -81,7 +82,17 @@ export type RunOptions = {
 } & StreamOptions
 
 export type RunResult = {
-    newMessages: Message[]
     finishReason: "completed" | "maxTurns" | "error"
     error?: Error
 }
+
+export type AgentConfig = {
+    model: Model,
+    systemPrompt: string,
+    tools: AgentTool<any>[]
+    options: RunOptions
+}
+
+export type AgentEvent =
+    | (LoopEvent & { runId: string })
+    | { type: "config_update"; config: AgentConfig }

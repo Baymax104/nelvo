@@ -11,7 +11,12 @@ export class EventBus<Event> {
 
     async emit(event: Event): Promise<void> {
         for (const listener of [...this.listeners]) {
-            await listener(event)
+            try {
+                // listener error should be handled by itself
+                await listener(event)
+            } catch (_) {
+                // quiet
+            }
         }
     }
 }

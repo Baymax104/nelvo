@@ -49,9 +49,9 @@ export type ToolDefinition<Parameter extends TSchema = TSchema> = {
 }
 
 export type Context = {
-    systemPrompt?: string
+    systemPrompt: string
     messages: Message[]
-    tools?: ToolDefinition[]
+    tools: ToolDefinition[]
 }
 
 export type Api =
