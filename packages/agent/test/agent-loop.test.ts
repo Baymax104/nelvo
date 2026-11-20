@@ -1,0 +1,197 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { Type } from "@sinclair/typebox"
+import type { HumanMessage, ToolResult } from "@nelvo/llm"
+import { runAgentLoop } from "../src/agent-loop.ts"
+import type { AgentTool, LoopContext, LoopEvent } from "../src/types.ts"
+import { createModelServer, deferred } from "../test-support/model-server.ts"
+
+const user: HumanMessage = { id: "user", role: "user", content: "执行任务" }
+const parameters = Type.Object({ value: Type.Number() })
+
+function createTool(name: string, overrides: Partial<AgentTool<typeof parameters>> = {}): AgentTool<typeof parameters> {
+    return {
+        name, description: name, parameters, executeMode: "parallel",
+        execute: async args => ({ content: String(args.value) }),
+        ...overrides,
+    }
+}
+
+function results(events: LoopEvent[]): ToolResult[] {
+    return events.flatMap(event => event.type === "tool_execute_end" ? [event.toolResult] : [])
+}
+
+test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历史", async t => {
+    const { model, requests } = await createModelServer(t, () => ({ text: "你好" }))
+    const events: LoopEvent[] = []
+    const context: LoopContext = { systemPrompt: "助手", messages: [], tools: [] }
+    const result = await runAgentLoop(user, model, context, event => { events.push(event) }, { apiKey: "test" })
+    assert.deepEqual(result, { finishReason: "completed" })
+    assert.deepEqual(context.messages, [])
+    assert.deepEqual(requests[0]?.messages, [
+        { role: "system", content: "助手" }, { role: "user", content: user.content },
+    ])
+    assert.deepEqual(events.map(event => event.type), [
+        "run_start", "message_start", "message_end", "turn_start", "message_start",
+        "message_update", "message_update", "message_update", "message_end", "turn_end", "run_end",
+    ])
+    assert.deepEqual(events.filter(event => event.type === "message_update").map(event => event.event.type),
+        ["text_start", "text_delta", "text_end"])
+})
+
+test("Loop 将工具结果加入下一轮历史，并转发进度且隔离工具参数修改", async t => {
+    const { model, requests } = await createModelServer(t, (_, index) => index === 0
+        ? { calls: [{ name: "lookup", arguments: { value: 42 } }] }
+        : { text: "已查询" })
+    const events: LoopEvent[] = []
+    const tool = createTool("lookup", { execute: async (args, context) => {
+        args.value = 99
+        await context.onUpdate(0.5)
+        return { content: "订单结果", data: { internal: true } }
+    } })
+    const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [tool] },
+        event => { events.push(event) }, { apiKey: "test" })
+    assert.equal(result.finishReason, "completed")
+    assert.deepEqual(requests[1]?.messages.map(message => message.role), ["user", "assistant", "tool"])
+    assert.deepEqual(requests[1]?.messages.at(-1), { role: "tool", tool_call_id: "call-0-0", content: "订单结果" })
+    assert.equal(events.filter(event => event.type === "turn_start").length, 2)
+    const start = events.find(event => event.type === "tool_execute_start")
+    assert.ok(start?.type === "tool_execute_start")
+    assert.deepEqual(start.toolCall.arguments, { value: 42 })
+    const progress = events.find(event => event.type === "tool_execute_update")
+    assert.ok(progress?.type === "tool_execute_update")
+    assert.equal(progress.progress, 0.5)
+    assert.equal("data" in results(events)[0]!, false)
+    assert.deepEqual(events.filter(event => event.type.startsWith("tool_execute")).map(event => event.type),
+        ["tool_execute_start", "tool_execute_update", "tool_execute_end"])
+    assert.deepEqual(events.filter(event => event.type === "message_update").slice(0, 3).map(event => event.event.type),
+        ["toolcall_start", "toolcall_delta", "toolcall_end"])
+})
+
+test("未知工具、参数校验失败和执行异常均返回错误结果，其他工具继续执行", async t => {
+    let invalidExecuted = false
+    const tools = [
+        createTool("invalid", { execute: async () => { invalidExecuted = true; return { content: "错误" } } }),
+        createTool("throws", { execute: async () => { throw "执行失败" } }),
+        createTool("reported", { execute: async () => ({ content: "业务失败", isError: true }) }),
+        createTool("ok"),
+    ]
+    const { model, requests } = await createModelServer(t, (_, index) => index === 0 ? {
+        calls: [
+            { name: "missing", arguments: {} },
+            { name: "invalid", arguments: { value: "wrong" } },
+            { name: "throws", arguments: { value: 1 } },
+            { name: "reported", arguments: { value: 1 } },
+            { name: "ok", arguments: { value: 2 } },
+        ],
+    } : { text: "结束" })
+    const events: LoopEvent[] = []
+    const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools },
+        event => { events.push(event) }, { apiKey: "test" })
+    assert.equal(result.finishReason, "completed")
+    assert.equal(invalidExecuted, false)
+    const outputs = results(events)
+    assert.equal(outputs.length, 5)
+    assert.match(outputs[0]!.content, /No such tool missing/)
+    assert.ok(outputs[1]!.content.length > 0)
+    assert.equal(outputs[2]!.content, "执行失败")
+    assert.equal(outputs[3]!.content, "业务失败")
+    assert.deepEqual(outputs.map(output => !!output.isError), [true, true, true, true, false])
+    assert.equal(requests.length, 2)
+    assert.equal(events.some(event => event.type === "turn_retry"), false)
+})
+
+test("全部并行工具可同时开始，结果消息仍按调用顺序排列", { timeout: 5000 }, async t => {
+    const firstStarted = deferred()
+    const secondFinished = deferred()
+    const order: string[] = []
+    const tools = [
+        createTool("first", { execute: async () => {
+            firstStarted.resolve()
+            await secondFinished.promise
+            order.push("first")
+            return { content: "first" }
+        } }),
+        createTool("second", { execute: async () => {
+            await firstStarted.promise
+            order.push("second")
+            secondFinished.resolve()
+            return { content: "second" }
+        } }),
+    ]
+    const { model } = await createModelServer(t, () => ({ calls: tools.map(tool => ({ name: tool.name, arguments: { value: 1 } })) }))
+    const events: LoopEvent[] = []
+    const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools },
+        event => { events.push(event) }, { apiKey: "test", maxTurns: 1 })
+    assert.deepEqual(order, ["second", "first"])
+    const turn = events.find(event => event.type === "turn_end")
+    assert.ok(turn?.type === "turn_end")
+    assert.deepEqual(turn.toolResults.map(output => output.content), ["first", "second"])
+    assert.equal(result.finishReason, "maxTurns")
+})
+
+test("同一批包含串行工具时，所有调用依次等待执行完成", async t => {
+    const order: string[] = []
+    const tools = ["parallel", "sequential", "parallel"].map((mode, index) => createTool(`tool${index}`, {
+        executeMode: mode as "parallel" | "sequential",
+        execute: async () => {
+            order.push(`start:${index}`)
+            await Promise.resolve()
+            order.push(`end:${index}`)
+            return { content: String(index) }
+        },
+    }))
+    const { model, requests } = await createModelServer(t, () => ({ calls: tools.map(tool => ({ name: tool.name, arguments: { value: 1 } })) }))
+    await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools }, () => {}, { apiKey: "test", maxTurns: 1 })
+    assert.deepEqual(order, ["start:0", "end:0", "start:1", "end:1", "start:2", "end:2"])
+    assert.equal(requests.length, 1)
+})
+
+for (const maxTurns of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    test(`maxTurns=${maxTurns} 在请求模型前终止`, async () => {
+        const events: LoopEvent[] = []
+        const result = await runAgentLoop(user, {
+            id: "unused", provider: "test", api: "openai-completions", baseUrl: "http://127.0.0.1:1",
+        }, { systemPrompt: "", messages: [], tools: [] }, event => { events.push(event) }, { maxTurns })
+        assert.equal(result.finishReason, "error")
+        assert.match(result.error!.message, /Max Turns/)
+        assert.deepEqual(events.map(event => event.type), ["run_start", "error"])
+    })
+}
+
+test("模型失败后使用相同历史重试，成功后正常完成", async t => {
+    const { model, requests } = await createModelServer(t, (_, index) => index === 0
+        ? { text: "不完整", finishReason: "length" } : { text: "完成" })
+    const events: LoopEvent[] = []
+    const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [] },
+        event => { events.push(event) }, { apiKey: "test" })
+    assert.equal(result.finishReason, "completed")
+    assert.deepEqual(requests[0]?.messages, requests[1]?.messages)
+    assert.deepEqual(events.filter(event => event.type === "turn_retry"), [{ type: "turn_retry", retry: 1 }])
+    assert.equal(events.filter(event => event.type === "message_end" && event.message.role === "assistant").length, 1)
+})
+
+test("连续失败最多重试五次，error 是终止事件", async t => {
+    const { model, requests } = await createModelServer(t, () => ({ finishReason: "length" }))
+    const events: LoopEvent[] = []
+    const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [] },
+        event => { events.push(event) }, { apiKey: "test" })
+    assert.equal(requests.length, 6)
+    assert.equal(result.finishReason, "error")
+    assert.match(result.error!.message, /Stream denied/)
+    assert.deepEqual(events.filter(event => event.type === "turn_retry").map(event => event.retry), [1, 2, 3, 4, 5])
+    assert.equal(events.at(-1)?.type, "error")
+    assert.equal(events.some(event => event.type === "run_end"), false)
+})
+
+test("成功完成工具轮次后重置重试次数", async t => {
+    const { model, requests } = await createModelServer(t, (_, index) => {
+        if (index === 5) return { calls: [{ name: "ok", arguments: { value: 1 } }] }
+        if (index === 11) return { text: "完成" }
+        return { finishReason: "length" }
+    })
+    const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [createTool("ok")] },
+        () => {}, { apiKey: "test" })
+    assert.equal(result.finishReason, "completed")
+    assert.equal(requests.length, 12)
+})
