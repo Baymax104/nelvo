@@ -4,7 +4,7 @@
 
 ## 环境要求
 
-- Node.js >= 22.13.0
+- Node.js >= 22.19.0
 - pnpm 11.24.0（由根目录 `packageManager` 字段指定）
 
 ## 目录结构
@@ -33,6 +33,18 @@ pnpm lint:fix
 
 `dev`、`build`、`typecheck` 和 `test` 执行各 workspace 包中的同名脚本；没有定义对应脚本的包会被跳过。
 
+## 终端对话
+
+终端界面使用 `@earendil-works/pi-tui`，通过智谱 GLM Coding Plan 端点调用 `glm-5.3`，启动时从项目根目录的 `.env` 加载 `ZHIPU_API_KEY`。
+
+```sh
+pnpm --filter @nelvo/tui start
+```
+
+在交互式终端中按 Enter 发送、Ctrl+J 换行、Ctrl+C 退出。输入框支持粘贴多行文本。会话历史保存在当前进程。
+
+输入框下方显示启动目录和当前模型。
+
 ## 测试
 
 `@nelvo/llm` 和 `@nelvo/agent` 使用 Node.js 内置的 `node:test` 和 `node:assert/strict`。测试文件放在对应包的 `test/` 下，命名为 `*.test.ts`。测试脚本直接加载 TypeScript 文件，类型检查仍由 `tsc` 执行。
@@ -57,10 +69,10 @@ pnpm --filter @nelvo/agent test
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": "dist"
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }
 ```
 
