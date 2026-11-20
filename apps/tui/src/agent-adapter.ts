@@ -121,7 +121,7 @@ export function attachAgent(
         loader = undefined
         status.clear()
         status.addChild(new Spacer(1))
-        status.addChild(new Text(color(message), messagePadding, 0))
+        if (message) status.addChild(new Text(color(message), messagePadding, 0))
     }
 
     function showAssistant(text: string): void {
@@ -169,6 +169,7 @@ export function attachAgent(
                 const message = event.message
                 if (message.role === "user") {
                     const text = styleText(terminalText(message.content), {fg: palette.promptText}, colorMode)
+                    if (transcript.children.length) transcript.addChild(new Spacer(1))
                     transcript.addChild(new Text(text, messagePadding, 1, promptBackground))
                 } else if (message.role === "assistant") {
                     const text = message.content.filter(part => part.type === "text")
@@ -209,7 +210,7 @@ export function attachAgent(
                 break
             }
             case "run_end": {
-                const labels = {completed: "已完成", maxTurns: "已达到最大轮数", error: "运行失败"}
+                const labels = {completed: "", maxTurns: "已达到最大轮数", error: "运行失败"}
                 discardDraft()
                 tools.clear()
                 showStatus(labels[event.finishReason])

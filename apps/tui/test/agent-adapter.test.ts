@@ -90,18 +90,25 @@ test("页眉、输入框和页脚按顺序渲染，窄终端优先保留模型�
     }
 })
 
-test("用户消息带底色并保留原文，助手回复直接渲染 Markdown", t => {
+test("用户消息带底色并保留原文，与助手回复之间各留一空行", t => {
     const {renderAnsi, emit} = createHarness(t)
     emit({type: "message_end", message: {id: "u", role: "user", content: "**用户正文**"}})
-    emit({type: "message_end", message: {id: "a", role: "assistant", content: [{type: "text", text: "**助手正文**"}]}})
+    emit({type: "message_end", message: {id: "a", role: "assistant", content: [{type: "text", text: "**助手正文**\n\n末段"}]}})
+    emit({type: "message_end", message: {id: "u-2", role: "user", content: "下一问"}})
     const lines = renderAnsi()
-    const promptLine = lines.find(line => line.includes("**用户正文**"))
-    const answerLine = lines.find(line => line.includes("助手正文"))
-    assert.ok(promptLine && answerLine)
-    assert.ok(promptLine.includes("\x1b[48;"))
-    assert.ok(!answerLine.includes("\x1b[48;"))
-    assert.equal(stripTerminalSequences(promptLine).trimEnd(), " **用户正文**")
-    assert.equal(stripTerminalSequences(answerLine).trimEnd(), " 助手正文")
+    const plainLines = lines.map(line => stripTerminalSequences(line).trimEnd())
+    const prompt = plainLines.indexOf(" **用户正文**")
+    const answer = plainLines.indexOf(" 助手正文")
+    const lastParagraph = plainLines.indexOf(" 末段")
+    const followUp = plainLines.indexOf(" 下一问")
+    assert.ok(prompt >= 0 && prompt < answer && answer < lastParagraph && lastParagraph < followUp)
+    const hasBackground = (line: string) => line.includes("\x1b[48;")
+    assert.ok(hasBackground(lines[prompt]!))
+    assert.ok(!hasBackground(lines[answer]!))
+    assert.deepEqual(plainLines.slice(prompt + 1, answer), ["", ""])
+    assert.deepEqual(lines.slice(prompt + 1, answer).map(hasBackground), [true, false])
+    assert.deepEqual(plainLines.slice(lastParagraph + 1, followUp), ["", ""])
+    assert.deepEqual(lines.slice(lastParagraph + 1, followUp).map(hasBackground), [false, true])
 })
 
 test("已移除的模型预览命令按普通文本提交", t => {
@@ -131,7 +138,7 @@ test("中文多行粘贴后可移动光标、删除整个 emoji 和插入换行"
     resolve()
 })
 
-test("加载动画逐帧更新，完成后正文和状态之间留一行", t => {
+test("加载动画逐帧更新，正常完成后回复和输入框之间只留一空行", t => {
     t.mock.timers.enable({apis: ["setInterval"]})
     const {render, emit} = createHarness(t)
     emit({type: "run_start"})
@@ -146,7 +153,9 @@ test("加载动画逐帧更新，完成后正文和状态之间留一行", t => 
     assert.equal(workingLine(), undefined)
     const lines = render().split("\n").map(line => line.trim())
     const index = lines.indexOf("回答")
-    assert.deepEqual(lines.slice(index, index + 3), ["回答", "", "已完成"])
+    assert.ok(index >= 0)
+    assert.equal(lines[index + 1], "")
+    assert.match(lines[index + 2]!, /^─/)
 })
 
 test("提交只显示一次，流式回复按内容索引排列，重试只清除草稿", async t => {
