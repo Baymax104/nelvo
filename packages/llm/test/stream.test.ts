@@ -17,7 +17,7 @@ function chunk(delta: Record<string, unknown>, finishReason: string | null = nul
 async function collect(
     t: TestContext,
     chunks: ReturnType<typeof chunk>[],
-    context: Context = { messages: [{ id: "user", role: "user", content: "你好" }] },
+    context: Context = { systemPrompt: "", messages: [{ id: "user", role: "user", content: "你好" }], tools: [] },
     options: StreamOptions = {},
 ) {
     let request: Record<string, unknown> | undefined;

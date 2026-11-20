@@ -5,11 +5,11 @@
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --experimental-strip-types --test"
   },
   "dependencies": {
     "@sinclair/typebox": "^0.34.52",
-    "@types/node": "^26.6.5",
     "openai": "^7.43.0"
   }
 }

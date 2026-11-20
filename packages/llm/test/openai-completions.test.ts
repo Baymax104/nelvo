@@ -37,6 +37,7 @@ test("DeepSeek 文本流会将增量合并到最终消息", integrationOptions, 
     const { events, message } = await readStream({
         systemPrompt: "Help the user with concise replies.",
         messages: [{ id: "text", role: "user", content: "Reply with the word NELVO." }],
+        tools: []
     });
 
     const blockEvents = events.filter(event =>
@@ -58,6 +59,7 @@ test("DeepSeek 文本流会将增量合并到最终消息", integrationOptions, 
 
 test("DeepSeek 工具调用流会组装函数名、ID 和 JSON 参数", integrationOptions, async () => {
     const { events, message } = await readStream({
+        systemPrompt: "",
         messages: [{
             id: "tool",
             role: "user",
