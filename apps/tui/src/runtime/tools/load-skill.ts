@@ -1,13 +1,14 @@
 import { dirname } from "node:path"
 import { Type } from "@sinclair/typebox"
-import { defineTool } from "../tool.ts"
-import { readTextFile } from "../utils/file.ts"
+import { defineTool } from "@nelvo/agent"
+import { readTextFile } from "../../utils/file.ts"
+import type { Skill } from "../types.ts"
 
 const LoadSkillParameters = Type.Object({
     name: Type.String({minLength: 1, pattern: "\\S", description: "The exact name of an available skill."}),
 }, {additionalProperties: false})
 
-defineTool<typeof LoadSkillParameters>(context => ({
+defineTool<typeof LoadSkillParameters>((context: { skills: Skill[] }) => ({
     name: "load-skill",
     description: "Load a skill by its exact name from the available skills. Return its complete SKILL.md and base directory. Follow the loaded instructions and resolve relative paths from that directory.",
     parameters: LoadSkillParameters,

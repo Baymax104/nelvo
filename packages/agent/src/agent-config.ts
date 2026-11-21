@@ -1,5 +1,5 @@
 import type { Model } from "@nelvo/llm"
-import type { AgentConfig, RunOptions } from "./types.ts"
+import type { AgentConfig, AgentOptions } from "./types.ts"
 
 export class AgentConfigBuilder {
     private updates: Partial<AgentConfig> = {}
@@ -29,25 +29,17 @@ export class AgentConfigBuilder {
         return this
     }
 
-    setOptions(options: RunOptions): this {
+    setOptions(options: AgentOptions): this {
         this.assertEditable()
         this.updates.options = {...this.updates.options, ...options}
         return this
     }
 
-    setApiKey(apiKey: RunOptions["apiKey"]): this {
+    setApiKey(apiKey: AgentOptions["apiKey"]): this {
         return this.setOptions({apiKey})
     }
 
-    setTemperature(temperature: RunOptions["temperature"]): this {
-        return this.setOptions({temperature})
-    }
-
-    setMaxTokens(maxTokens: RunOptions["maxTokens"]): this {
-        return this.setOptions({maxTokens})
-    }
-
-    setMaxTurns(maxTurns: RunOptions["maxTurns"]): this {
+    setMaxTurns(maxTurns: AgentOptions["maxTurns"]): this {
         return this.setOptions({maxTurns})
     }
 
@@ -56,9 +48,15 @@ export class AgentConfigBuilder {
         this.applying = true
         try {
             const updates = {...this.updates}
-            if (updates.model) updates.model = {...updates.model}
-            if (updates.tools) updates.tools = [...updates.tools]
-            if (updates.options) updates.options = {...updates.options}
+            if (updates.model) {
+                updates.model = {...updates.model}
+            }
+            if (updates.tools) {
+                updates.tools = [...updates.tools]
+            }
+            if (updates.options) {
+                updates.options = {...updates.options}
+            }
             await this.applyUpdates(updates)
             this.applied = true
         } finally {

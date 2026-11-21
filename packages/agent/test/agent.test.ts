@@ -7,7 +7,7 @@ import type { AgentConfig, AgentEvent, AgentTool } from "../src/types.ts"
 import { createModelServer, deferred } from "../test-support/model-server.ts"
 
 function config(model: AgentConfig["model"]): AgentConfig {
-    return { model, systemPrompt: "初始提示词", tools: [], options: { apiKey: "test", temperature: 0.5 } }
+    return { model, systemPrompt: "初始提示词", tools: [], options: { apiKey: "test", thinkingLevel: "low" } }
 }
 
 test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID", async t => {
@@ -80,7 +80,7 @@ test("Agent 错误结束后释放运行状态，允许修正配置再运行", as
     assert.equal(requests[0]?.messages.some(message => message.content === "无效运行"), false)
 })
 
-test("多个配置 Builder 应用到最新配置，配置事件快照不泄漏容器引用", async t => {
+test("多个配置 Builder 应用到最新配置，读取和事件快照均隔离配置容器", async t => {
     const { model, requests } = await createModelServer(t, () => ({ text: "完成" }))
     const tool: AgentTool = {
         name: "lookup", description: "查询", parameters: Type.Object({}), executeMode: "parallel",
@@ -89,23 +89,31 @@ test("多个配置 Builder 应用到最新配置，配置事件快照不泄漏�
     const agent = new Agent({ ...config(model), tools: [tool] })
     const snapshots: AgentConfig[] = []
     agent.subscribe(event => {
-        if (event.type !== "config_update") return
+        if (event.type !== "config_update") {
+            return
+        }
         snapshots.push(event.config)
         event.config.model.id = "污染模型"
-        event.config.options.temperature = 99
+        event.config.options.thinkingLevel = "污染档位"
         event.config.tools.length = 0
     })
     const first = agent.configure().setSystemPrompt("新提示词")
-    const second = agent.configure().setTemperature(0)
+    const second = agent.configure().setOptions({ thinkingLevel: "high" })
     await first.apply()
     await second.apply()
     assert.equal(snapshots.length, 2)
     assert.equal(snapshots[0]?.options.maxTurns, undefined)
+    const current = agent.config
+    assert.equal(current.systemPrompt, "新提示词")
+    assert.equal(current.options.thinkingLevel, "high")
+    current.model.id = "修改快照模型"
+    current.options.thinkingLevel = "修改快照档位"
+    current.tools.length = 0
     await agent.prompt("问题")
     assert.equal(requests[0]?.model, model.id)
     assert.deepEqual(requests[0]?.tools.map(tool => tool.function.name), ["lookup"])
     assert.equal(requests[0]?.messages[0]?.content, "新提示词")
-    assert.equal(requests[0]?.temperature, 0)
+    assert.equal(requests[0]?.reasoning_effort, "high")
     assert.notEqual(snapshots[0]?.model, snapshots[1]?.model)
 })
 
@@ -123,7 +131,8 @@ test("运行期间更新配置和工具，从下一次 run 生效", async t => {
     agent.subscribe(async event => {
         if (event.type === "run_start" && !changed) {
             changed = true
-            await agent.configure().setSystemPrompt("新提示词").setTools([]).setTemperature(0).apply()
+            await agent.configure().setSystemPrompt("新提示词").setTools([])
+                .setOptions({ thinkingLevel: "high" }).apply()
         }
     })
     await agent.prompt("第一问")
@@ -133,11 +142,11 @@ test("运行期间更新配置和工具，从下一次 run 生效", async t => {
     for (const request of requests.slice(0, 2)) {
         assert.equal(request.messages[0]?.content, "初始提示词")
         assert.deepEqual(request.tools.map(tool => tool.function.name), ["original"])
-        assert.equal(request.temperature, 0.5)
+        assert.equal(request.reasoning_effort, "low")
     }
     assert.equal(requests[2]?.messages[0]?.content, "新提示词")
     assert.deepEqual(requests[2]?.tools, [])
-    assert.equal(requests[2]?.temperature, 0)
+    assert.equal(requests[2]?.reasoning_effort, "high")
 })
 
 test("订阅者失败不影响 Agent，取消订阅后不再接收事件", async t => {

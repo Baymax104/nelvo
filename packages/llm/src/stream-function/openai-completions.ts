@@ -5,11 +5,10 @@ import type {
     Context,
     Model,
     StreamEvent,
-    StreamOptions,
-    ToolCall,
+    StreamOptions, ToolCall,
     ToolCallPart,
-} from "../types.ts";
-import { OpenAI } from "openai";
+} from "../types.ts"
+import { OpenAI } from "openai"
 
 
 function transformToOpenAIMessages(context: Context): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
@@ -69,39 +68,35 @@ function transformToOpenAITools(context: Context): OpenAI.Chat.Completions.ChatC
     }))
 }
 
-function createOpenAIClient(model: Model, options?: StreamOptions): OpenAI {
-    const apiKey = options?.apiKey?.trim()
-    if (!apiKey) {
-        throw new Error(`API key not found.`);
-    }
-    return new OpenAI({
-        apiKey: apiKey,
-        baseURL: model.baseUrl,
-    })
-}
-
 function transformToAssistantContent(parts: AssistantContentPart[]): AssistantContent[] {
     return parts.map(part => {
         switch (part.type) {
             case "text":
                 return {...part}
-            case "toolCall": {
-                if (!part.id || !part.name || !part.argumentsPart) {
-                    throw new Error("ToolCall part incomplete.")
-                }
-                const args: unknown = JSON.parse(part.argumentsPart)
-                if (typeof args !== "object" || args === null || Array.isArray(args)) {
-                    throw new Error(`Tool "${part.name}" arguments must be a JSON object.`)
-                }
-                const toolCall: ToolCall = {
-                    id: part.id,
-                    name: part.name,
-                    arguments: args as Record<string, unknown>,
-                }
-                return {type: "toolCall", ...toolCall}
-            }
+            case "toolCall":
+                return {type: "toolCall", ...parseToolCall(part.id, part.name, part.argumentsPart)}
         }
     })
+}
+
+function createOpenAIClient(model: Model, options?: StreamOptions): OpenAI {
+    const apiKey = options?.apiKey?.trim()
+    if (!apiKey) {
+        throw new Error("API key not found.")
+    }
+    return new OpenAI({apiKey, baseURL: model.baseUrl})
+}
+
+
+function parseToolCall(id?: string, name?: string, json?: string): ToolCall {
+    if (!id || !name || !json) {
+        throw new Error("ToolCall part incomplete.")
+    }
+    const args: unknown = JSON.parse(json)
+    if (typeof args !== "object" || args === null || Array.isArray(args)) {
+        throw new Error(`Tool "${name}" arguments must be a JSON object.`)
+    }
+    return {id, name, arguments: args as Record<string, unknown>}
 }
 
 
@@ -109,10 +104,11 @@ export async function* streamOpenAICompletions(model: Model, context: Context, o
     const client = createOpenAIClient(model, options)
     const messages = transformToOpenAIMessages(context)
     const tools = transformToOpenAITools(context)
+    const thinkingLevel = options?.thinkingLevel
     const completions = await client.chat.completions.create({
         model: model.id,
-        ...(options?.temperature !== undefined && {temperature: options.temperature}),
-        ...(options?.maxTokens !== undefined && {max_completion_tokens: options.maxTokens}),
+        // OpenAI SDK 的类型只覆盖 OpenAI 档位，兼容端点可接收自己的值。
+        ...(thinkingLevel?.trim() && {reasoning_effort: thinkingLevel as OpenAI.ReasoningEffort}),
         stream: true,
         messages,
         tools,

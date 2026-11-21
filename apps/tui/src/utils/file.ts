@@ -12,25 +12,35 @@ function isMissing(error: unknown): boolean {
 
 // Windows 也可能将“父路径是文件”报告为 ENOENT，需要检查最近存在的父目录。
 async function isMissingPath(error: unknown, path: string): Promise<boolean> {
-    if (!isMissing(error)) return false
+    if (!isMissing(error)) {
+        return false
+    }
     let parent = dirname(resolvePath(path))
     while (true) {
         try {
             await requireDirectory(parent)
             return true
         } catch (parentError) {
-            if (!isMissing(parentError)) throw parentError
+            if (!isMissing(parentError)) {
+                throw parentError
+            }
             const next = dirname(parent)
-            if (next === parent) throw parentError
+            if (next === parent) {
+                throw parentError
+            }
             parent = next
         }
     }
 }
 
-/** 展开当前用户的 ~，并相对于 baseDir 解析绝对路径。 */
+/** 展开当前用户的 ~，或相对于 baseDir 解析绝对路径。 */
 export function resolvePath(path: string, baseDir: string = process.cwd()): string {
-    if (!path.trim()) throw new Error("Path must not be empty.")
-    if (path === "~") return homedir()
+    if (!path.trim()) {
+        throw new Error("Path must not be empty.")
+    }
+    if (path === "~") {
+        return homedir()
+    }
     if (path.startsWith("~/") || path.startsWith("~\\")) {
         return resolve(homedir(), path.slice(2))
     }
@@ -77,7 +87,9 @@ export async function readOptionalTextFile(path: string): Promise<string | undef
     try {
         return await readTextFile(path)
     } catch (error) {
-        if (await isMissingPath(error, path)) return undefined
+        if (await isMissingPath(error, path)) {
+            return undefined
+        }
         throw error
     }
 }
@@ -89,12 +101,16 @@ export async function listDirectories(path: string): Promise<string[]> {
     try {
         entries = await readdir(directory, {withFileTypes: true})
     } catch (error) {
-        if (await isMissingPath(error, directory)) return []
+        if (await isMissingPath(error, directory)) {
+            return []
+        }
         throw error
     }
     const directories = await Promise.all(entries.map(async entry => {
         const entryPath = join(directory, entry.name)
-        if (entry.isDirectory()) return entryPath
+        if (entry.isDirectory()) {
+            return entryPath
+        }
         if (entry.isSymbolicLink()) {
             try {
                 if ((await stat(entryPath)).isDirectory()) {
@@ -121,7 +137,9 @@ export function writeTextFileAtomic(path: string, content: string): Promise<void
     const previous = pendingWrites.get(key) ?? Promise.resolve()
     const operation = previous.catch(() => {}).then(() => writeAtomic(filePath, content))
     const pending = operation.finally(() => {
-        if (pendingWrites.get(key) === pending) pendingWrites.delete(key)
+        if (pendingWrites.get(key) === pending) {
+            pendingWrites.delete(key)
+        }
     })
     pendingWrites.set(key, pending)
     return pending
@@ -136,7 +154,9 @@ async function writeAtomic(filePath: string, content: string): Promise<void> {
     try {
         mode = (await stat(filePath)).mode & 0o777
     } catch (error) {
-        if (!isMissing(error)) throw error
+        if (!isMissing(error)) {
+            throw error
+        }
     }
     const temporaryPath = join(directory, `.nelvo-${randomUUID()}.tmp`)
     const file = await open(temporaryPath, "wx", mode)

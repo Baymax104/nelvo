@@ -39,7 +39,7 @@ test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历
         ["text_start", "text_delta", "text_end"])
 })
 
-test("Loop 将工具结果加入下一轮历史，并转发进度且隔离工具参数修改", async t => {
+test("Loop 在工具结果中保留元数据，按模型协议发送工具消息并隔离参数修改", async t => {
     const { model, requests } = await createModelServer(t, (_, index) => index === 0
         ? { calls: [{ name: "lookup", arguments: { value: 42 } }] }
         : { text: "已查询" })
@@ -61,7 +61,13 @@ test("Loop 将工具结果加入下一轮历史，并转发进度且隔离工具
     const progress = events.find(event => event.type === "tool_execute_update")
     assert.ok(progress?.type === "tool_execute_update")
     assert.equal(progress.progress, 0.5)
-    assert.equal("data" in results(events)[0]!, false)
+    const end = events.find(event => event.type === "tool_execute_end")
+    assert.ok(end?.type === "tool_execute_end")
+    assert.deepEqual(end.toolResult.data, {internal: true})
+    assert.equal("data" in end, false)
+    const toolMessage = events.find(event => event.type === "message_end" && event.message.role === "tool")
+    assert.ok(toolMessage?.type === "message_end")
+    assert.deepEqual(toolMessage.message, end.toolResult)
     assert.deepEqual(events.filter(event => event.type.startsWith("tool_execute")).map(event => event.type),
         ["tool_execute_start", "tool_execute_update", "tool_execute_end"])
     assert.deepEqual(events.filter(event => event.type === "message_update").slice(0, 3).map(event => event.event.type),
@@ -186,8 +192,12 @@ test("连续失败最多重试五次，error 是终止事件", async t => {
 
 test("成功完成工具轮次后重置重试次数", async t => {
     const { model, requests } = await createModelServer(t, (_, index) => {
-        if (index === 5) return { calls: [{ name: "ok", arguments: { value: 1 } }] }
-        if (index === 11) return { text: "完成" }
+        if (index === 5) {
+            return { calls: [{ name: "ok", arguments: { value: 1 } }] }
+        }
+        if (index === 11) {
+            return { text: "完成" }
+        }
         return { finishReason: "length" }
     })
     const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [createTool("ok")] },

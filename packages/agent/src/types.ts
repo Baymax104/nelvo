@@ -77,7 +77,7 @@ export type TurnResult = {
     toolResults: ToolResult[]
 }
 
-export type RunOptions = {
+export type AgentOptions = {
     maxTurns?: number
 } & StreamOptions
 
@@ -90,9 +90,16 @@ export type AgentConfig = {
     model: Model,
     systemPrompt: string,
     tools: AgentTool<any>[]
-    options: RunOptions
+    options: AgentOptions
 }
 
 export type AgentEvent =
     | (LoopEvent & { runId: string })
     | { type: "config_update"; config: AgentConfig }
+
+
+
+export type ToolFactory<
+    Parameter extends TSchema = TSchema,
+    Data = unknown
+> = (context: any) => AgentTool<Parameter, Data>

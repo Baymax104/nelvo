@@ -1,7 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { Type } from "@sinclair/typebox"
-import { defineTool } from "../tool.ts"
+import { defineTool } from "@nelvo/agent"
+import { countFileLineChanges, type FileLineChanges } from "../../utils/file-changes.ts"
 
 const EditParameters = Type.Object({
     path: Type.String({minLength: 1, description: "The absolute or relative path of the file to edit."}),
@@ -12,7 +13,7 @@ const EditParameters = Type.Object({
     newText: Type.String({description: "The replacement text, or an empty string to delete the matched text."}),
 }, {additionalProperties: false})
 
-defineTool<typeof EditParameters>(context => ({
+defineTool<typeof EditParameters, FileLineChanges>(context => ({
     name: "edit",
     description: "Replace exactly one occurrence of oldText with newText in an existing UTF-8 file. Matching is literal and includes whitespace and line endings. Fail without changing the file if oldText is empty, missing, or matches more than once. Use an empty newText to delete text. Relative paths are resolved from the runtime working directory.",
     parameters: EditParameters,
@@ -31,7 +32,8 @@ defineTool<typeof EditParameters>(context => ({
             throw new Error("oldText matches more than once. Include more surrounding text.")
         }
         const updated = content.slice(0, start) + newText + content.slice(start + oldText.length)
+        const data = countFileLineChanges(content, updated)
         await writeFile(filePath, updated, "utf8")
-        return {content: `Edited ${filePath}.`}
+        return {content: `Edited ${filePath}.`, data}
     },
 }))

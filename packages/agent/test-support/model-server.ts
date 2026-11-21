@@ -8,7 +8,7 @@ export type Request = {
     model: string
     messages: { role: string; content: string; tool_call_id?: string }[]
     tools: { function: { name: string } }[]
-    temperature?: number
+    reasoning_effort?: string
 }
 
 export type Reply = {

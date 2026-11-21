@@ -22,6 +22,7 @@ export type ToolResult = {
     toolCallId: string
     role: "tool"
     content: string
+    data?: unknown
     isError?: boolean
 }
 
@@ -84,8 +85,7 @@ export type StreamEvent =
 
 export type StreamOptions = {
     apiKey?: string
-    temperature?: number
-    maxTokens?: number
+    thinkingLevel?: string
 }
 
 export type StreamFunction =

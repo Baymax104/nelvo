@@ -35,7 +35,7 @@ pnpm lint:fix
 
 ## 终端对话
 
-终端界面使用 `@earendil-works/pi-tui`。`AgentRuntime` 从 `~/.nelvo/config.toml` 读取模型配置，并以启动目录为工作目录加载 `AGENTS.md`、skills 和工具。
+终端界面使用 `@earendil-works/pi-tui`。TUI 从 `~/.nelvo/config.toml` 加载配置，以启动目录为工作目录加载 `AGENTS.md`、skills 和工具，再用组装好的配置创建 `@nelvo/agent` 的 `Agent`。
 
 ```sh
 pnpm --filter @nelvo/tui start
@@ -48,7 +48,10 @@ pnpm --filter @nelvo/tui start
 id = "glm-5.3"
 provider = "zhipu-coding"
 apiKey = "填写你的 API 密钥"
+# thinkingLevel = "high"
 ```
+
+`[model].thinkingLevel` 可选。省略或留空时沿用模型默认行为。填写时使用模型 API 支持的档位，Nelvo 会原样发送。已有配置中的 `[runtime].temperature` 和 `[runtime].maxTokens` 需要删除。
 
 在交互式终端中按 Enter 发送、Ctrl+J 换行、Ctrl+C 退出。输入框支持粘贴多行文本。会话历史保存在当前进程。
 

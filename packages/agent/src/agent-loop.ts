@@ -1,5 +1,5 @@
 import { type AssistantMessage, type HumanMessage, type Model, stream, type ToolResult } from "@nelvo/llm"
-import type { LoopContext, LoopEventEmitter, RunOptions, RunResult, ToolExecution, TurnResult } from "./types.ts"
+import type { LoopContext, LoopEventEmitter, AgentOptions, RunResult, ToolExecution, TurnResult } from "./types.ts"
 import { Value } from "@sinclair/typebox/value"
 
 
@@ -8,7 +8,7 @@ export async function runAgentLoop(
     model: Model,
     context: LoopContext,
     emit: LoopEventEmitter,
-    options?: RunOptions,
+    options?: AgentOptions,
 ): Promise<RunResult> {
     await emit({type: "run_start"})
 
@@ -59,7 +59,7 @@ async function runAgentTurn(
     context: LoopContext,
     model: Model,
     emit: LoopEventEmitter,
-    options?: RunOptions,
+    options?: AgentOptions,
 ): Promise<TurnResult> {
     await emit({type: "turn_start"})
     let assistantMessage: AssistantMessage | undefined = undefined
@@ -139,8 +139,7 @@ async function executeSingleTool(execution: ToolExecution, emit: LoopEventEmitte
         toolResult = {
             toolCallId: toolCall.id,
             role: "tool" as const,
-            content: result.content,
-            isError: result.isError,
+            ...result
         }
     } catch (e) {
         const error = e instanceof Error ? e : new Error(String(e))

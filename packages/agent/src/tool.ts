@@ -1,6 +1,5 @@
-import type { AgentTool } from "@nelvo/agent"
 import type { TSchema } from "@sinclair/typebox"
-import type { RuntimeContext, ToolFactory } from "./types.ts"
+import type { AgentTool, ToolFactory } from "./types.ts"
 
 
 const ToolFactories: ToolFactory<any>[] = []
@@ -12,11 +11,8 @@ export function defineTool<Parameter extends TSchema, Data = unknown>(
 }
 
 
-export function createTools(context: RuntimeContext): AgentTool<any>[] {
-    const snapshot: RuntimeContext = Object.freeze({
-        ...context,
-        skills: Object.freeze(context.skills.map(skill => Object.freeze({...skill}))),
-    })
+export function createTools(context: any): AgentTool<any>[] {
+    const snapshot = Object.freeze({...context})
     const tools = new Map<string, AgentTool<any>>()
     for (const factory of [...ToolFactories]) {
         const tool = factory(snapshot)

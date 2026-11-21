@@ -9,6 +9,7 @@
     "test": "node --experimental-strip-types --test"
   },
   "dependencies": {
-    "@nelvo/llm": "workspace:*"
+    "@nelvo/llm": "workspace:*",
+    "@sinclair/typebox": "^0.34.52"
   }
 }

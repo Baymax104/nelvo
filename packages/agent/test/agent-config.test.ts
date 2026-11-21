@@ -10,18 +10,18 @@ test("Builder 延迟应用配置，复制输入并按字段合并 options", asyn
         id: "test", provider: "test", api: "openai-completions", baseUrl: "http://localhost",
     }
     const tools: AgentConfig["tools"] = []
-    const options = { temperature: 0.5, maxTurns: 2 }
+    const options = { thinkingLevel: "low", maxTurns: 2 }
     const builder = new AgentConfigBuilder(update => { updates.push(update) })
     builder.setModel(model).setSystemPrompt("提示词").setTools(tools)
-        .setOptions(options).setApiKey("test-key").setTemperature(0)
-        .setMaxTokens(100).setMaxTurns(3)
+        .setOptions(options).setApiKey("test-key").setOptions({ thinkingLevel: "high" })
+        .setMaxTurns(3)
     model.id = "changed"
     options.maxTurns = 99
     assert.equal(updates.length, 0)
     await builder.apply()
     assert.deepEqual(updates, [{
         model: { ...model, id: "test" }, systemPrompt: "提示词", tools: [],
-        options: { apiKey: "test-key", temperature: 0, maxTokens: 100, maxTurns: 3 },
+        options: { apiKey: "test-key", thinkingLevel: "high", maxTurns: 3 },
     }])
     assert.notEqual(updates[0]?.model, model)
     assert.notEqual(updates[0]?.tools, tools)
@@ -46,7 +46,9 @@ test("Builder 应用失败后允许修改和重试", async () => {
     let attempts = 0
     let applied: Partial<AgentConfig> | undefined
     const builder = new AgentConfigBuilder(update => {
-        if (attempts++ === 0) throw new Error("应用失败")
+        if (attempts++ === 0) {
+            throw new Error("应用失败")
+        }
         applied = update
     }).setMaxTurns(1)
     await assert.rejects(builder.apply(), /应用失败/)

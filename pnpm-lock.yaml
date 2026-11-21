@@ -193,15 +193,27 @@ importers:
       '@nelvo/agent':
         specifier: workspace:*
         version: link:../../packages/agent
-      '@nelvo/runtime':
-        specifier: workspace:*
-        version: link:../../packages/runtime
+      '@sinclair/typebox':
+        specifier: ^0.34.52
+        version: 0.34.52
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
+      smol-toml:
+        specifier: ^1.9.1
+        version: 1.9.1
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
   packages/agent:
     dependencies:
       '@nelvo/llm':
         specifier: workspace:*
         version: link:../llm
+      '@sinclair/typebox':
+        specifier: ^0.34.52
+        version: 0.34.52
 
   packages/llm:
     dependencies:
@@ -211,24 +223,6 @@ importers:
       openai:
         specifier: ^7.43.0
         version: 7.43.0(ws@8.23.0)(zod@3.25.76)
-
-  packages/runtime:
-    dependencies:
-      '@nelvo/agent':
-        specifier: workspace:*
-        version: link:../agent
-      '@nelvo/llm':
-        specifier: workspace:*
-        version: link:../llm
-      '@sinclair/typebox':
-        specifier: ^0.34.52
-        version: 0.34.52
-      smol-toml:
-        specifier: ^1.9.1
-        version: 1.9.1
-      yaml:
-        specifier: ^2.9.1
-        version: 2.9.1
 
 packages:
 
@@ -423,6 +417,10 @@ packages:
 
   deep-is@0.1.4:
     resolution: {integrity: sha512-oIPzksmTg4/MriiaYGO+okXDT7ztn/w3Eptv/+gSIdMdKsJo0u4CfYNFJPy+4SKMuCqGw2wxnA+URMg3t8a/bQ==}
+
+  diff@9.0.0:
+    resolution: {integrity: sha512-svtcdpS8CgJyqAjEQIXdb3OjhFVVYjzGAPO8WGCmRbrml64SPw/jJD4GoE98aR7r25A0XcgrK3F02yw9R/vhQw==}
+    engines: {node: '>=0.3.1'}
 
   escape-string-regexp@4.0.0:
     resolution: {integrity: sha512-TtpcNJ3XAzx3Gq8sWRzJaVajRs0uVxA2YAkdb1jm2YkPz4G6egUFAyA3n5vtEIZefPk5Wa4UXbKuS5fKkJWdgA==}
@@ -950,6 +948,8 @@ snapshots:
       supports-color: 10.2.2
 
   deep-is@0.1.4: {}
+
+  diff@9.0.0: {}
 
   escape-string-regexp@4.0.0: {}
 

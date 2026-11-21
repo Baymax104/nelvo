@@ -132,11 +132,13 @@ test("公开入口正确转换历史、工具声明和生成选项", async t => 
             { role: "tool", toolCallId: "call-1", content: "已发货" },
         ],
         tools: [{ name: "lookup", description: "查询订单", parameters }],
-    }, { temperature: 0, maxTokens: 128 });
+    }, { thinkingLevel: "high" });
     assert.equal(request.model, "test-model");
     assert.equal(request.stream, true);
-    assert.equal(request.temperature, 0);
-    assert.equal(request.max_completion_tokens, 128);
+    assert.equal(request.reasoning_effort, "high");
+    assert.equal(Object.hasOwn(request, "temperature"), false);
+    assert.equal(Object.hasOwn(request, "max_completion_tokens"), false);
+    assert.equal(Object.hasOwn(request, "max_tokens"), false);
     assert.deepEqual(request.messages, [
         { role: "system", content: "帮助用户" },
         { role: "user", content: "查询订单" },

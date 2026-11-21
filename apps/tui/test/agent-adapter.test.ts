@@ -1,6 +1,15 @@
 import assert from "node:assert/strict"
 import {test, type TestContext} from "node:test"
-import {stripTerminalSequences, type Terminal, TuiMainScreen, visibleWidth} from "@earendil-works/pi-tui"
+import {
+    backgroundAnsi,
+    foregroundAnsi,
+    getTerminalColorMode,
+    parseColor,
+    stripTerminalSequences,
+    type Terminal,
+    TuiMainScreen,
+    visibleWidth,
+} from "@earendil-works/pi-tui"
 import type {Agent, LoopEvent} from "@nelvo/agent"
 import {attachAgent} from "../src/agent-adapter.ts"
 
@@ -82,12 +91,29 @@ test("页眉、输入框和页脚按顺序渲染，窄终端优先保留模型�
         assert.equal(visibleWidth(footer), width)
         assert.ok(footer.trimEnd().endsWith("glm-5.3"))
         assert.ok(lines.every(line => visibleWidth(line) <= width))
-        if (width === 18) assert.match(footer, /…/)
+        if (width === 18) {
+            assert.match(footer, /…/)
+        }
         if (width >= 40) {
             assert.ok(footer.startsWith(" E:\\projects\\nelvo "))
             assert.match(lines[1]!, /Enter 发送\s+Ctrl\+J 换行\s+Ctrl\+C 退出/)
         }
     }
+})
+
+test("标题和编辑器边框使用绿蓝渐变，用户消息使用深青蓝底色", t => {
+    const {renderAnsi, emit} = createHarness(t)
+    emit({type: "message_end", message: {id: "u", role: "user", content: "主题预览"}})
+    const lines = renderAnsi(80)
+    const mode = getTerminalColorMode()
+    const mint = foregroundAnsi(parseColor("#41cca2"), mode)
+    const blue = foregroundAnsi(parseColor("#62aaf2"), mode)
+    for (const line of [lines[0]!, lines.at(-4)!, lines.at(-2)!]) {
+        assert.ok(line.includes(mint) && line.indexOf(blue) > line.indexOf(mint))
+    }
+    const userLine = lines.find(line => line.includes("主题预览"))
+    assert.ok(userLine?.includes(backgroundAnsi(parseColor("#173946"), mode)))
+    assert.ok(lines.at(-1)!.includes(`${blue}glm-5.3`))
 })
 
 test("用户消息带底色并保留原文，与助手回复之间各留一空行", t => {
@@ -197,30 +223,89 @@ test("提交只显示一次，流式回复按内容索引排列，重试只清�
     resolve()
 })
 
-test("并行工具各自更新，错误清除草稿，解除订阅后停止提交", async t => {
-    const {input, render, prompts, emit, resolve, reject, detach} = createHarness(t)
-    input("with tools")
-    input("\r")
-    const first = {id: "tool-a", name: "first-tool", arguments: {}}
-    const second = {id: "tool-b", name: "second-tool", arguments: {}}
+test("并行工具用单行显示参数和状态，隐藏工具返回内容", t => {
+    t.mock.timers.enable({apis: ["setInterval"]})
+    const {render, emit} = createHarness(t)
+    const first = {id: "tool-a", name: "first-tool", arguments: {path: "README.md"}}
+    const second = {id: "tool-b", name: "second-tool", arguments: {path: "missing\nfile.txt"}}
+    const toolLine = (name: string, width?: number) => render(width).split("\n").find(line => line.includes(name))?.trimEnd()
     emit({type: "tool_execute_start", toolCall: first})
     emit({type: "tool_execute_start", toolCall: second})
     emit({type: "tool_execute_update", toolCall: second, progress: 50})
-    assert.match(render(), /first-tool · 执行中/)
-    assert.match(render(), /second-tool · 进度 50/)
+    assert.equal(toolLine(first.name)?.trim(), '🔧︎  first-tool {"path":"README.md"} ◐')
+    assert.equal(toolLine(second.name)?.trim(), '🔧︎  second-tool {"path":"missing\\nfile.txt"} ◐')
+    t.mock.timers.tick(80)
+    assert.match(toolLine(first.name)!, / ◓$/)
 
-    const result = {role: "tool" as const, toolCallId: second.id, content: "tool failed", isError: true}
-    emit({type: "tool_execute_end", toolCall: second, toolResult: result})
-    emit({type: "message_end", message: result})
-    emit({type: "tool_execute_end", toolCall: first, toolResult: {
-        role: "tool", toolCallId: first.id, content: "tool succeeded",
-    }})
-    assert.match(render(), /first-tool · 完成/)
-    assert.match(render(), /second-tool · 失败/)
-    assert.equal(render().match(/tool failed/g)?.length, 1)
+    const failed = {role: "tool" as const, toolCallId: second.id, content: "tool failed", isError: true}
+    emit({type: "tool_execute_end", toolCall: second, toolResult: failed})
+    emit({type: "message_end", message: failed})
+    t.mock.timers.tick(80)
+    assert.match(toolLine(first.name)!, / ◑$/)
+    assert.match(toolLine(second.name)!, / ✗$/)
 
+    const succeeded = {role: "tool" as const, toolCallId: first.id, content: "tool succeeded"}
+    emit({type: "tool_execute_end", toolCall: first, toolResult: succeeded})
+    emit({type: "message_end", message: succeeded})
+    assert.equal(toolLine(first.name)?.trim(), '🔧︎  first-tool {"path":"README.md"} ✓')
+    const halfWidth = toolLine(first.name, 48)!
+    assert.match(halfWidth, /… ✓$/)
+    assert.equal(visibleWidth(halfWidth), 24)
+    const narrow = toolLine(first.name, 22)!
+    assert.match(narrow, /… ✓$/)
+    assert.ok(visibleWidth(narrow) <= 22)
+    assert.doesNotMatch(render(), /tool failed|tool succeeded/)
+})
+
+test("内置文件工具显示路径，写入和编辑完成后显示增删行数", t => {
+    const {render, emit} = createHarness(t)
+    const read = {id: "read", name: "read", arguments: {path: "E:\\projects\\nelvo\\README.md"}}
+    const write = {id: "write", name: "write", arguments: {path: "new.txt", content: "写入正文"}}
+    const longPath = `docs/${"文件名".repeat(20)}.txt`
+    const edit = {id: "edit", name: "edit", arguments: {path: longPath, oldText: "被替换正文", newText: "编辑正文"}}
+    for (const toolCall of [read, write, edit]) emit({type: "tool_execute_start", toolCall})
+    const toolResult = (toolCallId: string) => ({role: "tool" as const, toolCallId, content: "工具结果正文"})
+    emit({type: "tool_execute_end", toolCall: read, toolResult: toolResult(read.id)})
+    emit({type: "tool_execute_end", toolCall: write, toolResult: {...toolResult(write.id), data: {addedLines: 3, removedLines: 0}}})
+    emit({type: "tool_execute_end", toolCall: edit, toolResult: {...toolResult(edit.id), data: {addedLines: 10, removedLines: 1}}})
+
+    const frame = render(120)
+    const lines = frame.split("\n").map(line => line.trim())
+    assert.ok(lines.includes(`🕮  read ${read.arguments.path} ✓`))
+    assert.ok(lines.includes("✎  write new.txt +3 -0 ✓"))
+    const editLine = lines.find(line => line.startsWith("✎  edit docs/"))
+    assert.ok(editLine)
+    assert.match(editLine, /… \+10 -1 ✓$/)
+    assert.ok(visibleWidth(editLine) <= 60)
+    assert.doesNotMatch(frame, /写入正文|被替换正文|编辑正文|工具结果正文/)
+})
+
+test("只有工具的回复也有上下内边距，连续工具行保持紧凑", t => {
+    const {render, emit} = createHarness(t)
+    emit({type: "message_end", message: {id: "u", role: "user", content: "读取文件"}})
+    for (const path of ["README.md", "notes.md"]) {
+        const toolCall = {id: path, name: "read", arguments: {path}}
+        emit({type: "message_end", message: {id: `a-${path}`, role: "assistant", content: [{type: "toolCall", ...toolCall}]}})
+        emit({type: "tool_execute_start", toolCall})
+        emit({type: "tool_execute_end", toolCall, toolResult: {role: "tool", toolCallId: path, content: "文件正文"}})
+    }
+    emit({type: "run_end", finishReason: "completed"})
+    const lines = render(80).split("\n").map(line => line.trimEnd())
+    const user = lines.indexOf(" 读取文件")
+    assert.ok(user >= 0)
+    assert.deepEqual(lines.slice(user + 1, user + 6), ["", "", " 🕮  read README.md ✓", " 🕮  read notes.md ✓", ""])
+    assert.match(lines[user + 6]!, /^─/)
+})
+
+test("错误结束待处理工具并清除草稿，解除订阅后停止提交", async t => {
+    const {input, render, prompts, emit, resolve, reject, detach} = createHarness(t)
+    input("with tools")
+    input("\r")
+    const pending = {id: "tool-a", name: "pending-tool", arguments: {}}
+    emit({type: "tool_execute_start", toolCall: pending})
     emit({type: "message_update", event: {type: "text_delta", contentIndex: 0, delta: "partial reply"}})
     emit({type: "error", error: new Error("model failed")})
+    assert.match(render(), /pending-tool \{\} ✗/)
     assert.doesNotMatch(render(), /partial reply/)
     assert.match(render(), /运行失败 · model failed/)
     resolve()

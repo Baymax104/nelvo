@@ -1,19 +1,22 @@
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
+import type { RuntimeContext, Skill } from "./types.ts"
+import { readOptionalTextFile } from "../utils/file.ts"
 import type { AgentTool } from "@nelvo/agent"
-import type { RuntimeContext } from "./types.ts"
-import { readOptionalTextFile } from "./utils/file.ts"
+
+
 function escapeXml(text: string): string {
     return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
         .replaceAll("\"", "&quot;").replaceAll("'", "&apos;")
 }
 
 /** 按 Pi 的分区结构构建 Nelvo 系统提示词，skill 正文在使用时按需读取。 */
-export async function initSystemPrompt(
+export async function buildSystemPrompt(
     runtimeContext: RuntimeContext,
     tools: AgentTool<any>[],
+    skills: Skill[],
 ): Promise<string> {
-    const {workDir, configDir, skills} = runtimeContext
+    const {workDir, configDir} = runtimeContext
     const sections = [
         "You are Nelvo, a local coding assistant. Work with the user to inspect their project and complete requested changes.",
     ]

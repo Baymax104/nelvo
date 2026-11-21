@@ -26,7 +26,9 @@ const Providers: Readonly<Record<string, Readonly<Pick<Model, "api" | "baseUrl">
 }
 
 export function getModel(id: string, provider: string): Model {
-    if (!id.trim()) throw new Error("Model ID must not be empty.")
+    if (!id.trim()) {
+        throw new Error("Model ID must not be empty.")
+    }
     if (!Object.hasOwn(Providers, provider)) {
         throw new Error(`Unknown model provider "${provider}". Supported providers: ${Object.keys(Providers).join(", ")}.`)
     }
