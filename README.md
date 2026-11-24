@@ -57,6 +57,14 @@ apiKey = "填写你的 API 密钥"
 
 输入框下方显示启动目录和当前模型。
 
+## 消息历史与协议数据
+
+`AssistantMessage.content` 保存通用文本和工具调用，可选的 `providerData` 保存适配器专有数据，由 Agent 随消息历史保留和传递。
+
+Responses 适配器通过 `providerData` 保存原始消息、工具调用和 reasoning 项，包括加密推理内容及 `phase` 等字段。数据采用普通对象和数组，消息经过 `structuredClone()` 或 JSON 序列化恢复后仍可重放。仅当 API、provider、模型 ID 和 baseUrl 均匹配时使用原始项，否则从通用 `content` 构建输入；没有 `providerData` 的历史消息继续兼容。
+
+完成后的模型消息应作为不可变记录使用。编辑或压缩 `content` 时，应同时移除 `providerData`，避免下一轮重放旧内容。
+
 ## 测试
 
 `@nelvo/llm` 和 `@nelvo/agent` 使用 Node.js 内置的 `node:test` 和 `node:assert/strict`。测试文件放在对应包的 `test/` 下，命名为 `*.test.ts`。测试脚本直接加载 TypeScript 文件，类型检查仍由 `tsc` 执行。

@@ -1,4 +1,5 @@
 import type { TSchema } from "@sinclair/typebox";
+import type { OpenAI } from "openai"
 
 export type HumanMessage = {
     id: string
@@ -38,6 +39,19 @@ export type AssistantMessage = {
     id: string
     role: "assistant"
     content: AssistantContent[]
+    // 由对应适配器生成和消费；修改 content 时应移除此字段，避免重放旧内容。
+    providerData?: AssistantProviderData
+}
+
+export type ResponsesReplayItem = Extract<
+    OpenAI.Responses.ResponseOutputItem,
+    { type: "message" | "function_call" | "reasoning" }
+>
+
+export type AssistantProviderData = {
+    api: "openai-responses"
+    source: Pick<Model, "id" | "provider" | "baseUrl">
+    items: ResponsesReplayItem[]
 }
 
 export type Message = HumanMessage | AssistantMessage | ToolResult

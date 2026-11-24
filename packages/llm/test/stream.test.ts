@@ -128,6 +128,11 @@ test("公开入口正确转换历史、工具声明和生成选项", async t => 
                     { type: "text", text: "中" },
                     { type: "toolCall", id: "call-1", name: "lookup", arguments: { orderId: "42" } },
                 ],
+                providerData: {
+                    api: "openai-responses",
+                    source: { id: "old-model", provider: "openai", baseUrl: "https://example.invalid/v1" },
+                    items: [{ type: "reasoning", id: "rs_old", summary: [], encrypted_content: "不应发送给 Completions" }],
+                },
             },
             { role: "tool", toolCallId: "call-1", content: "已发货" },
         ],

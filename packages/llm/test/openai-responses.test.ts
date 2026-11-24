@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
 import { Type } from "@sinclair/typebox"
-import { stream, type Context, type Model, type StreamEvent } from "../src/index.ts"
+import { stream, type AssistantMessage, type Context, type Model, type StreamEvent } from "../src/index.ts"
 
 
 const model: Model = {
@@ -54,14 +54,16 @@ async function collect(input: Context, thinkingLevel?: string, selectedModel = m
 test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参数", async t => {
     const reply = message("msg_1", "你好")
     const refusal = {type: "refusal", refusal: "无法继续"}
+    const output = [
+        {type: "reasoning", id: "rs_1", summary: []},
+        {...reply, content: [...reply.content, refusal]},
+    ]
     const requests = mockResponses(t, [
         {type: "response.created", response: {id: "resp_1"}},
         {type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "你"},
         {type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "好"},
         {type: "response.refusal.delta", output_index: 1, content_index: 1, delta: refusal.refusal},
-        completed("resp_1", {type: "reasoning", id: "rs_1", summary: []}, {
-            ...reply, content: [...reply.content, refusal],
-        }),
+        completed("resp_1", ...output),
     ])
     const events = await collect(context, "   ")
     assert.deepEqual(events.slice(0, -1), [
@@ -79,6 +81,11 @@ test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参�
     assert.deepEqual(done.message, {
         id: "resp_1", role: "assistant",
         content: [{type: "text", text: "你好"}, {type: "text", text: "无法继续"}],
+        providerData: {
+            api: model.api,
+            source: {id: model.id, provider: model.provider, baseUrl: model.baseUrl},
+            items: output,
+        },
     })
     assert.deepEqual(requests, [{
         model: model.id, instructions: "帮助用户", input: [{role: "user", content: "查询订单"}],
@@ -136,28 +143,28 @@ test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项�
     assert.equal(followup.at(-1)?.type, "done")
 })
 
-test("Responses 在复制消息或换模型时从通用消息恢复历史", async t => {
-    const first = completed("resp_old",
+test("Responses 原消息、复制和 JSON 恢复后的消息均重放完整协议数据", async t => {
+    const output = [
         {type: "reasoning", id: "rs_old", summary: [], encrypted_content: "encrypted-reasoning"},
         message("msg_old", "开始查询", "commentary"),
         {type: "function_call", id: "fc_old", call_id: "call_old", name: "lookup", arguments: '{"orderId":"1"}'},
-    )
+    ]
     const followup = [completed("resp_4", message("msg_4", "收到"))]
-    const requests = mockResponses(t, [first], followup, followup)
+    const requests = mockResponses(t, [completed("resp_old", ...output)], followup, followup, followup)
     const done = (await collect(context)).at(-1)
     assert.ok(done?.type === "done")
 
     const expectedInput = [
         {role: "user", content: "查询订单"},
         {role: "assistant", content: "历史回复"},
-        {role: "assistant", content: "开始查询"},
-        {type: "function_call", call_id: "call_old", name: "lookup", arguments: '{"orderId":"1"}'},
+        ...output,
         {type: "function_call_output", call_id: "call_old", output: "结果"},
     ]
-    for (const [selectedModel, previousMessage] of [
-        [model, structuredClone(done.message)],
-        [{...model, id: "new-model"}, done.message],
-    ] as const) {
+    for (const previousMessage of [
+        done.message,
+        structuredClone(done.message),
+        JSON.parse(JSON.stringify(done.message)) as AssistantMessage,
+    ]) {
         const events = await collect({
             ...context,
             messages: [
@@ -166,11 +173,56 @@ test("Responses 在复制消息或换模型时从通用消息恢复历史", asyn
                 previousMessage,
                 {role: "tool", toolCallId: "call_old", content: "结果"},
             ],
-        }, undefined, selectedModel)
+        })
         assert.equal(events.at(-1)?.type, "done")
     }
-    assert.deepEqual(requests[1]?.input, expectedInput)
-    assert.deepEqual(requests[2]?.input, expectedInput)
+    for (const request of requests.slice(1)) {
+        assert.deepEqual(request.input, expectedInput)
+    }
+})
+
+test("Responses 缺失协议数据或来源不匹配时从通用内容构建历史", async t => {
+    const original: AssistantMessage = {
+        id: "resp_old", role: "assistant",
+        content: [
+            {type: "text", text: "开始查询"},
+            {type: "toolCall", id: "call_old", name: "lookup", arguments: {orderId: "1"}},
+        ],
+    }
+    const source = {id: model.id, provider: model.provider, baseUrl: model.baseUrl}
+    const previousMessages: AssistantMessage[] = [
+        original,
+        ...[
+            {...source, id: "new-model"},
+            {...source, provider: "other-provider"},
+            {...source, baseUrl: "https://other.invalid/v1"},
+        ].map(source => ({
+            ...original,
+            providerData: {
+                api: "openai-responses" as const, source,
+                items: [{type: "reasoning" as const, id: "rs_old", summary: [], encrypted_content: "不应重放"}],
+            },
+        })),
+    ]
+    const requests = mockResponses(t, ...previousMessages.map(() => [completed("resp_new", message("msg_new", "收到"))]))
+    for (const previousMessage of previousMessages) {
+        const events = await collect({
+            ...context,
+            messages: [
+                ...context.messages, previousMessage,
+                {role: "tool", toolCallId: "call_old", content: "结果"},
+            ],
+        })
+        assert.equal(events.at(-1)?.type, "done")
+    }
+    for (const request of requests) {
+        assert.deepEqual(request.input, [
+            {role: "user", content: "查询订单"},
+            {role: "assistant", content: "开始查询"},
+            {type: "function_call", call_id: "call_old", name: "lookup", arguments: '{"orderId":"1"}'},
+            {type: "function_call_output", call_id: "call_old", output: "结果"},
+        ])
+    }
 })
 
 test("Responses 的失败、不完整、断流和无效参数均以 error 结束", async t => {

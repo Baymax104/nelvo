@@ -40,6 +40,66 @@ test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID"
     assert.ok(events.slice(split).every(event => "runId" in event && event.runId === starts[1]!.runId))
 })
 
+test("Agent 在工具续跑、跨 run 和 JSON 恢复后保留 Responses 协议数据", {timeout: 5000}, async t => {
+    const model: AgentConfig["model"] = {
+        id: "test-model", provider: "openai", api: "openai-responses", baseUrl: "https://example.invalid/v1",
+    }
+    const reasoning = {type: "reasoning", id: "rs_1", summary: [], encrypted_content: "encrypted-reasoning"}
+    const call = {type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: "{}"}
+    const reply = (id: string, text: string) => ({
+        type: "message", id, role: "assistant", status: "completed", phase: "final_answer",
+        content: [{type: "output_text", text, annotations: []}],
+    })
+    const outputs = [
+        [reasoning, call],
+        [reply("msg_2", "查询完成")],
+        [reply("msg_3", "再次确认")],
+        [reply("msg_4", "恢复完成")],
+    ]
+    const requests: {input: unknown[]}[] = []
+    t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+        assert.equal(String(url), `${model.baseUrl}/responses`)
+        const output = outputs[requests.length]
+        assert.ok(output, "不应发出额外请求")
+        requests.push(JSON.parse(String(init?.body)))
+        const event = {
+            type: "response.completed", sequence_number: 0,
+            response: {id: `resp_${requests.length}`, status: "completed", output},
+        }
+        return new Response(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`, {
+            headers: {"content-type": "text/event-stream"},
+        })
+    })
+    const tool: AgentTool = {
+        name: "lookup", description: "查询", parameters: Type.Object({}), executeMode: "parallel",
+        execute: async () => ({content: "订单已发货"}),
+    }
+    const agentConfig = {...config(model), tools: [tool]}
+    const agent = new Agent(agentConfig)
+    const history: Message[] = []
+    agent.subscribe(event => {
+        if (event.type === "message_end") history.push(event.message)
+    })
+
+    await agent.prompt("查询订单")
+    const firstInput = [
+        {role: "user", content: "查询订单"}, ...outputs[0]!,
+        {type: "function_call_output", call_id: "call_1", output: "订单已发货"},
+    ]
+    assert.deepEqual(requests[1]?.input, firstInput)
+
+    await agent.prompt("再确认一下")
+    const secondInput = [...firstInput, ...outputs[1]!, {role: "user", content: "再确认一下"}]
+    assert.deepEqual(requests[2]?.input, secondInput)
+
+    const restored = new Agent(agentConfig, JSON.parse(JSON.stringify(history)) as Message[])
+    await restored.prompt("恢复会话")
+    assert.deepEqual(requests[3]?.input, [
+        ...secondInput, ...outputs[2]!, {role: "user", content: "恢复会话"},
+    ])
+    assert.equal(requests.length, 4)
+})
+
 test("Agent 运行中拒绝并发 prompt，完成后可再次运行", { timeout: 5000 }, async t => {
     const entered = deferred()
     const release = deferred()

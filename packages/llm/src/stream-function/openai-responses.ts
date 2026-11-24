@@ -1,9 +1,5 @@
 import { OpenAI } from "openai"
-import type { AssistantContent, AssistantMessage, Context, Model, StreamEvent, StreamOptions, ToolCall, ToolCallPart } from "../types.ts"
-
-
-// Agent 在同一进程中保留消息对象，Responses 续跑所需的数据随对象生命周期回收。
-const responseHistory = new WeakMap<AssistantMessage, {model: Model; items: OpenAI.Responses.ResponseInput}>()
+import type { AssistantContent, AssistantMessage, Context, Model, ResponsesReplayItem, StreamEvent, StreamOptions, ToolCall, ToolCallPart } from "../types.ts"
 
 
 function buildInput(model: Model, context: Context): OpenAI.Responses.ResponseInput {
@@ -17,9 +13,9 @@ function buildInput(model: Model, context: Context): OpenAI.Responses.ResponseIn
                 input.push({type: "function_call_output", call_id: message.toolCallId, output: message.content})
                 break
             case "assistant": {
-                const history = responseHistory.get(message)
-                if (history && history.model.api === model.api && history.model.provider === model.provider
-                    && history.model.id === model.id && history.model.baseUrl === model.baseUrl) {
+                const history = message.providerData
+                if (history?.api === model.api && history.source.provider === model.provider
+                    && history.source.id === model.id && history.source.baseUrl === model.baseUrl) {
                     input.push(...history.items)
                     break
                 }
@@ -46,7 +42,7 @@ function readOutput(
     reasoningItems: ReadonlyMap<string, OpenAI.Responses.ResponseReasoningItem>,
 ) {
     const content = new Map<string, AssistantContent>()
-    const items: OpenAI.Responses.ResponseInput = []
+    const items: ResponsesReplayItem[] = []
     for (const [outputIndex, item] of output.entries()) {
         switch (item.type) {
             case "message":
@@ -182,8 +178,14 @@ export async function* streamOpenAIResponses(model: Model, context: Context, opt
                             yield {type: "toolcall_end", contentIndex, toolCall}
                         }
                     }
-                    const message: AssistantMessage = {id: event.response.id, role: "assistant", content}
-                    responseHistory.set(message, {model: {...model}, items})
+                    const message: AssistantMessage = {
+                        id: event.response.id, role: "assistant", content,
+                        providerData: {
+                            api: "openai-responses",
+                            source: {id: model.id, provider: model.provider, baseUrl: model.baseUrl},
+                            items,
+                        },
+                    }
                     yield {type: "done", message}
                     return
                 }
