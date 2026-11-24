@@ -1,15 +1,18 @@
 import {
     Box,
+    type Component,
     Container,
     Editor,
     type EditorTheme,
     getTerminalColorMode,
+    isViewportTUI,
     Loader,
     Markdown,
     type MarkdownTheme,
     mixColors,
     parseColor,
     replaceControlCharacters,
+    ScrollView,
     Spacer,
     stripTerminalSequences,
     styleText,
@@ -18,6 +21,7 @@ import {
     truncateToWidth,
     type TUI,
     visibleWidth,
+    VStack,
 } from "@earendil-works/pi-tui"
 import type { Agent, AgentEvent } from "@nelvo/agent"
 
@@ -131,13 +135,13 @@ export function attachAgent(
     const model = terminalText(modelId).replaceAll("\n", " ")
     const modelWidth = visibleWidth(model)
 
-    tui.addChild(new TruncatedText(` ${bold(brandGradient("Nelvo"))}`))
-    tui.addChild(new TruncatedText(muted(" Enter 发送   Ctrl+J 换行   Ctrl+C 退出")))
-    tui.addChild(new Spacer(1))
-    tui.addChild(transcript)
-    tui.addChild(status)
-    tui.addChild(editor)
-    tui.addChild({
+    const history = new VStack([
+        new TruncatedText(` ${bold(brandGradient("Nelvo"))}`),
+        new TruncatedText(muted(" Enter 发送   Ctrl+J 换行   Ctrl+C 退出")),
+        new Spacer(1),
+        transcript,
+    ])
+    const footer: Component = {
         render(width) {
             const margin = width >= modelWidth + 2 ? " " : ""
             const contentWidth = width - margin.length * 2
@@ -148,7 +152,24 @@ export function attachAgent(
             return [margin + muted(pathLabel) + gap + blue(modelLabel) + margin]
         },
         invalidate() {},
-    })
+    }
+    const controls = new VStack([
+        status,
+        {component: editor, minSize: 3},
+        {component: footer, shrink: 0},
+    ])
+    if (isViewportTUI(tui)) {
+        const layout = new VStack([
+            {component: new ScrollView(history, {follow: "end", primary: true}), basis: 0, grow: 1, minSize: 1},
+            {component: controls, minSize: 4},
+        ])
+        // 退出全屏时输出完整会话，避免 basis: 0 截断非视口渲染的历史。
+        layout.render = width => [...history.render(width), ...controls.render(width)]
+        tui.setLayoutRoot(layout)
+    } else {
+        tui.addChild(history)
+        tui.addChild(controls)
+    }
     tui.setFocus(editor)
 
     function showWorking(): void {

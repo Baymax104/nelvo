@@ -7,27 +7,29 @@ import {
     parseColor,
     stripTerminalSequences,
     type Terminal,
+    TuiAltScreen,
     TuiMainScreen,
     visibleWidth,
 } from "@earendil-works/pi-tui"
 import type {Agent, LoopEvent} from "@nelvo/agent"
 import {attachAgent} from "../src/agent-adapter.ts"
 
-function createHarness(t: TestContext) {
+function createHarness(t: TestContext, fullscreen = true) {
     let onInput: ((data: string) => void) | undefined
     let listener: Parameters<Agent["subscribe"]>[0] | undefined
     let resolvePrompt: (() => void) | undefined
     let rejectPrompt: ((error: Error) => void) | undefined
     const prompts: string[] = []
+    const writes: string[] = []
     const noop = () => {}
-    const terminal: Terminal = {
+    const terminal = {
         columns: 100,
         rows: 30,
         kittyProtocolActive: false,
         start: input => { onInput = input },
         stop: noop,
         drainInput: async () => {},
-        write: noop,
+        write: data => { writes.push(data) },
         moveBy: noop,
         hideCursor: noop,
         showCursor: noop,
@@ -37,8 +39,8 @@ function createHarness(t: TestContext) {
         setTitle: noop,
         setProgress: noop,
         setProgramStatus: noop,
-    }
-    const tui = new TuiMainScreen(terminal)
+    } satisfies Terminal
+    const tui = fullscreen ? new TuiAltScreen(terminal) : new TuiMainScreen(terminal)
     const detach = attachAgent(tui, {
         subscribe(next) {
             listener = next
@@ -58,6 +60,9 @@ function createHarness(t: TestContext) {
         tui.stop()
     })
     return {
+        tui,
+        terminal,
+        writes,
         prompts,
         detach,
         input(data: string) {
@@ -66,6 +71,11 @@ function createHarness(t: TestContext) {
         },
         render: (width = 100) => tui.render(width).map(stripTerminalSequences).join("\n"),
         renderAnsi: (width = 100) => tui.render(width),
+        screen() {
+            assert.ok(tui instanceof TuiAltScreen)
+            tui.renderNow()
+            return tui.getScreenLines().map(stripTerminalSequences)
+        },
         emit(event: LoopEvent) {
             listener?.({...event, runId: "run-1"})
         },
@@ -79,6 +89,96 @@ function createHarness(t: TestContext) {
         },
     }
 }
+
+test("全屏占满终端，空会话和窗口缩放时输入框、页脚固定在底部", t => {
+    const {tui, terminal, screen, input, writes} = createHarness(t)
+    assert.equal(tui.mode, "fullscreen")
+    assert.ok(writes.join("").includes("\x1b[?1049h"))
+    input("输入内容")
+    for (const [columns, rows] of [[100, 30], [40, 12], [18, 8]] as const) {
+        terminal.columns = columns
+        terminal.rows = rows
+        const lines = screen()
+        assert.equal(lines.length, rows)
+        assert.equal(lines[0]?.trim(), "Nelvo")
+        assert.match(lines.at(-4)!, /^─/)
+        assert.match(lines.at(-3)!, /输入内容/)
+        assert.match(lines.at(-2)!, /^─/)
+        assert.ok(lines.at(-1)!.trimEnd().endsWith("glm-5.3"))
+        assert.ok(lines.every(line => visibleWidth(line) <= columns))
+    }
+})
+
+test("长会话自动跟随输出，翻页和鼠标滚动不移动输入区，返回底部恢复跟随", t => {
+    const {tui, screen, input, emit} = createHarness(t)
+    assert.ok(tui instanceof TuiAltScreen)
+    emit({type: "message_end", message: {
+        id: "long", role: "assistant",
+        content: [{type: "text", text: Array.from({length: 80}, (_, i) => `消息行 ${i + 1}`).join("\n")}],
+    }})
+    input("保留输入")
+    const bottom = screen()
+    const controls = bottom.slice(-4)
+    assert.match(bottom.join("\n"), /消息行 80/)
+    assert.equal(tui.isFollowingOutput, true)
+    const bottomTop = tui.viewportTop
+
+    input("\x1b[5~")
+    const earlier = screen()
+    assert.ok(tui.viewportTop < bottomTop)
+    assert.equal(tui.isFollowingOutput, false)
+    assert.deepEqual(earlier.slice(-4), controls)
+    assert.doesNotMatch(earlier.join("\n"), /消息行 80/)
+    const pausedTop = tui.viewportTop
+    emit({type: "message_update", event: {type: "text_delta", contentIndex: 0, delta: "新增回复"}})
+    assert.doesNotMatch(screen().join("\n"), /新增回复/)
+    assert.equal(tui.viewportTop, pausedTop)
+
+    input("\x1b[1;5F")
+    assert.match(screen().join("\n"), /新增回复/)
+    assert.equal(tui.isFollowingOutput, true)
+    assert.deepEqual(screen().slice(-4), controls)
+    input("\x1b[<64;10;5M")
+    screen()
+    assert.equal(tui.isFollowingOutput, false)
+    input("\x1b[1;5H")
+    assert.match(screen().join("\n"), /消息行 1\s*\n/)
+    assert.deepEqual(screen().slice(-4), controls)
+})
+
+test("矮终端中的多行输入保留光标所在行和模型页脚", t => {
+    const {terminal, screen, input} = createHarness(t)
+    terminal.rows = 8
+    terminal.columns = 40
+    for (let index = 1; index <= 12; index++) {
+        if (index > 1) input("\n")
+        input(`输入行 ${index}`)
+    }
+    const lines = screen()
+    assert.equal(lines.length, 8)
+    assert.match(lines.join("\n"), /输入行 12/)
+    assert.ok(lines.at(-1)!.trimEnd().endsWith("glm-5.3"))
+})
+
+test("退出全屏恢复主屏幕并输出完整历史，兼容普通屏幕渲染", t => {
+    const {tui, emit, screen, writes, detach} = createHarness(t)
+    for (const content of ["首条消息", ...Array.from({length: 40}, (_, i) => `历史 ${i}`), "末条消息"]) {
+        emit({type: "message_end", message: {id: content, role: "user", content}})
+    }
+    screen()
+    detach()
+    writes.length = 0
+    tui.stop()
+    const output = writes.join("")
+    assert.ok(output.includes("\x1b[?1049l"))
+    assert.match(output, /首条消息/)
+    assert.match(output, /末条消息/)
+    assert.ok(output.indexOf("首条消息") < output.indexOf("末条消息"))
+
+    const regular = createHarness(t, false)
+    regular.emit({type: "message_end", message: {id: "regular", role: "user", content: "普通屏幕"}})
+    assert.match(regular.render(), /普通屏幕/)
+})
 
 test("页眉、输入框和页脚按顺序渲染，窄终端优先保留模型名", t => {
     const {render} = createHarness(t)

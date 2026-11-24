@@ -57,6 +57,8 @@ apiKey = "填写你的 API 密钥"
 
 输入框下方显示启动目录和当前模型。
 
+TUI 默认使用全屏模式，输入框和页脚固定在底部。使用鼠标滚轮或 PageUp / PageDown 浏览消息，Ctrl+Home 跳到开头，Ctrl+End 返回底部。浏览历史时暂停自动跟随新输出，回到底部后恢复跟随；Ctrl+Shift+F 搜索会话内容。退出时恢复主终端屏幕并输出完整会话历史。
+
 ## 消息历史与协议数据
 
 `AssistantMessage.content` 保存通用文本和工具调用，可选的 `providerData` 保存适配器专有数据，由 Agent 随消息历史保留和传递。

@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { matchesKey, ProcessTerminal, TuiMainScreen } from "@earendil-works/pi-tui"
+import { matchesKey, ProcessTerminal, TuiAltScreen } from "@earendil-works/pi-tui"
 import { attachAgent } from "./agent-adapter.ts"
 import { ensureDirectory, requireDirectory, resolvePath } from "./utils/file.ts"
 import { loadConfig } from "./runtime/config.ts"
@@ -19,7 +19,7 @@ async function main(): Promise<void> {
     await ensureDirectory(configDir)
 
     const agent = await setupAgent(workDir, configDir, config)
-    const tui = new TuiMainScreen(new ProcessTerminal())
+    const tui = new TuiAltScreen(new ProcessTerminal())
     const detach = attachAgent(tui, agent, {cwd: workDir, modelId: config.model.id})
     tui.addInputListener(data => {
         if (!matchesKey(data, "ctrl+c")) {
@@ -30,7 +30,6 @@ async function main(): Promise<void> {
         process.stdout.write("", () => process.exit(0))
         return {consume: true}
     })
-    tui.terminal.clearScreen()
     tui.start()
 }
 
