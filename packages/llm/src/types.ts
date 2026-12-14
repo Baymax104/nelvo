@@ -99,10 +99,14 @@ export type StreamEvent =
 
 export type ThinkingLevel = "low" | "medium" | "high" | "xhigh" | "max"
 
-export type StreamOptions = {
+export type StreamConfig = {
     apiKey?: string
     thinkingLevel?: ThinkingLevel
 }
+
+export type StreamOptions = {
+    signal?: AbortSignal
+} & StreamConfig
 
 export type StreamFunction =
     (model: Model, context: Context, options?: StreamOptions) => AsyncGenerator<StreamEvent>

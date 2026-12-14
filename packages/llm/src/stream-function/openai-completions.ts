@@ -112,6 +112,8 @@ export async function* streamOpenAICompletions(model: Model, context: Context, o
         stream: true,
         messages,
         tools,
+    },{
+        signal: options?.signal
     })
 
     const assistantContentParts: AssistantContentPart[] = []

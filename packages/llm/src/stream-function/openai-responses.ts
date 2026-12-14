@@ -104,6 +104,8 @@ export async function* streamOpenAIResponses(model: Model, context: Context, opt
         store: false,
         include: ["reasoning.encrypted_content"],
         stream: true,
+    }, {
+        signal: options?.signal
     })
 
     // Responses 的内容位置由输出项和项内位置共同决定。Nelvo 按首次出现顺序分配连续下标。

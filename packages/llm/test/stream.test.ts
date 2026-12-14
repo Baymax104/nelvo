@@ -6,6 +6,38 @@ import { Type } from "@sinclair/typebox";
 import { stream } from "../src/index.ts";
 import type { Context, StreamEvent, StreamOptions } from "../src/index.ts";
 
+for (const api of ["openai-completions", "openai-responses"] as const) {
+    test(`${api} 取消后断开未完成的响应流`, { timeout: 5000 }, async t => {
+        const server = createServer((req, res) => {
+            req.resume();
+            res.writeHead(200, { "Content-Type": "text/event-stream" });
+            res.flushHeaders();
+        });
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        t.after(() => {
+            server.close();
+            server.closeAllConnections();
+        });
+        const address = server.address();
+        assert.ok(address && typeof address === "object");
+        const closed = new Promise<boolean>(resolve => {
+            server.once("request", (_, res) => res.once("close", () => resolve(res.writableEnded)));
+        });
+        const controller = new AbortController();
+        const events = stream({
+            id: "test", provider: "test", api, baseUrl: `http://127.0.0.1:${address.port}`,
+        }, { systemPrompt: "", messages: [], tools: [] }, { apiKey: "test", signal: controller.signal });
+        assert.equal((await events.next()).value?.type, "start");
+        const pending = events.next();
+        controller.abort();
+        const [ended, next] = await Promise.all([closed, pending]);
+        assert.equal(ended, false);
+        assert.notEqual(next.value?.type, "done");
+        await events.return(undefined);
+    });
+}
+
 function chunk(delta: Record<string, unknown>, finishReason: string | null = null) {
     return {
         id: "completion-test",
