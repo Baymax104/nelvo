@@ -1,7 +1,7 @@
+import { Type } from "@sinclair/typebox"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
-import { Type } from "@sinclair/typebox"
-import { defineTool } from "@nelvo/agent"
+import { defineTool } from "../tool.ts"
 
 const ReadParameters = Type.Object({
     path: Type.String({minLength: 1, description: "The absolute or relative path of the file to read."}),

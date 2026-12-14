@@ -193,18 +193,9 @@ importers:
       '@nelvo/agent':
         specifier: workspace:*
         version: link:../../packages/agent
-      '@sinclair/typebox':
-        specifier: ^0.34.52
-        version: 0.34.52
-      diff:
-        specifier: ^9.0.0
-        version: 9.0.0
-      smol-toml:
-        specifier: ^1.9.1
-        version: 1.9.1
-      yaml:
-        specifier: ^2.9.1
-        version: 2.9.1
+      '@nelvo/runtime':
+        specifier: workspace:*
+        version: link:../../packages/runtime
 
   packages/agent:
     dependencies:
@@ -223,6 +214,27 @@ importers:
       openai:
         specifier: ^7.43.0
         version: 7.43.0(ws@8.23.0)(zod@3.25.76)
+
+  packages/runtime:
+    dependencies:
+      '@nelvo/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@nelvo/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@sinclair/typebox':
+        specifier: ^0.34.52
+        version: 0.34.52
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
+      smol-toml:
+        specifier: ^1.9.1
+        version: 1.9.1
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
 packages:
 

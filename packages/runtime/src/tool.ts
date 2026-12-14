@@ -1,5 +1,5 @@
+import type { AgentTool, ToolFactory } from "@nelvo/agent"
 import type { TSchema } from "@sinclair/typebox"
-import type { AgentTool, ToolFactory } from "./types.ts"
 
 
 const ToolFactories: ToolFactory<any>[] = []

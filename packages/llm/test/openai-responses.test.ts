@@ -1,7 +1,7 @@
+import { Type } from "@sinclair/typebox"
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
-import { Type } from "@sinclair/typebox"
-import { stream, type AssistantMessage, type Context, type Model, type StreamEvent } from "../src/index.ts"
+import { stream, type AssistantMessage, type Context, type Model, type StreamEvent, type ThinkingLevel } from "../src/index.ts"
 
 
 const model: Model = {
@@ -43,7 +43,7 @@ function message(id: string, text: string, phase: "commentary" | "final_answer" 
     }
 }
 
-async function collect(input: Context, thinkingLevel?: string, selectedModel = model) {
+async function collect(input: Context, thinkingLevel?: ThinkingLevel, selectedModel = model) {
     const events: StreamEvent[] = []
     for await (const event of stream(selectedModel, input, {apiKey: "test-key", thinkingLevel})) {
         events.push(event)
@@ -65,7 +65,7 @@ test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参�
         {type: "response.refusal.delta", output_index: 1, content_index: 1, delta: refusal.refusal},
         completed("resp_1", ...output),
     ])
-    const events = await collect(context, "   ")
+    const events = await collect(context)
     assert.deepEqual(events.slice(0, -1), [
         {type: "start"},
         {type: "text_start", contentIndex: 0},

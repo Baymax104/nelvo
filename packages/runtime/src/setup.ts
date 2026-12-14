@@ -1,8 +1,10 @@
-import { Agent, type AgentConfig, type AgentOptions, createTools, getModel } from "@nelvo/agent"
+import { Agent, type AgentConfig, type AgentOptions } from "@nelvo/agent"
 import { loadSkills } from "./skills.ts"
 import { buildSystemPrompt } from "./system-prompt.ts"
 import type { Config, RuntimeContext } from "./types.ts"
 import "./tools/index.ts"
+import { createTools } from "./tool.ts"
+import { getModel } from "./models.ts"
 
 
 export async function setupAgent(workDir: string, configDir: string, config: Config): Promise<Agent> {

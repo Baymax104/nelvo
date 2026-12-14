@@ -1,5 +1,5 @@
 import type { TSchema } from "@sinclair/typebox";
-import type { OpenAI } from "openai"
+import type { OpenAI } from "openai";
 
 export type HumanMessage = {
     id: string
@@ -97,9 +97,11 @@ export type StreamEvent =
     | { type: "done"; message: AssistantMessage }
     | { type: "error"; error: Error };
 
+export type ThinkingLevel = "low" | "medium" | "high" | "xhigh" | "max"
+
 export type StreamOptions = {
     apiKey?: string
-    thinkingLevel?: string
+    thinkingLevel?: ThinkingLevel
 }
 
 export type StreamFunction =

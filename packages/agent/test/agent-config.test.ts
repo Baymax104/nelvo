@@ -10,7 +10,7 @@ test("Builder 延迟应用配置，复制输入并按字段合并 options", asyn
         id: "test", provider: "test", api: "openai-completions", baseUrl: "http://localhost",
     }
     const tools: AgentConfig["tools"] = []
-    const options = { thinkingLevel: "low", maxTurns: 2 }
+    const options: AgentConfig["options"] = { thinkingLevel: "low", maxTurns: 2 }
     const builder = new AgentConfigBuilder(update => { updates.push(update) })
     builder.setModel(model).setSystemPrompt("提示词").setTools(tools)
         .setOptions(options).setApiKey("test-key").setOptions({ thinkingLevel: "high" })

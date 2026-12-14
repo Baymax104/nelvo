@@ -1,8 +1,8 @@
-import { dirname } from "node:path"
 import { Type } from "@sinclair/typebox"
-import { defineTool } from "@nelvo/agent"
-import { readTextFile } from "../../utils/file.ts"
+import { dirname } from "node:path"
+import { defineTool } from "../tool.ts"
 import type { Skill } from "../types.ts"
+import { readTextFile } from "../utils/file.ts"
 
 const LoadSkillParameters = Type.Object({
     name: Type.String({minLength: 1, pattern: "\\S", description: "The exact name of an available skill."}),

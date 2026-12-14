@@ -11,9 +11,6 @@
   "dependencies": {
     "@earendil-works/pi-tui": "1.5.2",
     "@nelvo/agent": "workspace:*",
-    "@sinclair/typebox": "^0.34.52",
-    "diff": "^9.0.0",
-    "smol-toml": "^1.9.1",
-    "yaml": "^2.9.1"
+    "@nelvo/runtime": "workspace:*"
   }
 }

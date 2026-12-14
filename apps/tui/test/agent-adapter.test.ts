@@ -1,5 +1,3 @@
-import assert from "node:assert/strict"
-import {test, type TestContext} from "node:test"
 import {
     backgroundAnsi,
     foregroundAnsi,
@@ -11,8 +9,10 @@ import {
     TuiMainScreen,
     visibleWidth,
 } from "@earendil-works/pi-tui"
-import type {Agent, LoopEvent} from "@nelvo/agent"
-import {attachAgent} from "../src/ui/agent-adapter.ts"
+import type { Agent, LoopEvent } from "@nelvo/agent"
+import assert from "node:assert/strict"
+import { test, type TestContext } from "node:test"
+import { attachAgent } from "../src/agent-adapter.ts"
 
 function createHarness(t: TestContext, fullscreen = true) {
     let onInput: ((data: string) => void) | undefined

@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { loadConfig } from "../src/runtime/config.ts"
-import { setupAgent } from "../src/runtime/setup.ts"
+import { loadConfig, setupAgent } from "@nelvo/runtime"
 
 
 test("首次加载创建配置目录和模板，后续读取用户配置", async t => {
@@ -38,7 +37,17 @@ test("已有配置无效时报告错误并保留文件", async t => {
     }
 })
 
-test("模型请求省略空思考档位，并原样发送模型特有档位", async t => {
+test("拒绝不支持的思考档位并保留原配置", async t => {
+    const root = await mkdtemp(join(tmpdir(), "nelvo-config-"))
+    t.after(() => rm(root, {recursive: true, force: true}))
+    const file = join(root, "config.toml")
+    const invalid = '[model]\nid = "custom-model"\nprovider = "deepseek"\nthinkingLevel = "ultra"\n'
+    await writeFile(file, invalid)
+    await assert.rejects(loadConfig(file), /model\.thinkingLevel/)
+    assert.equal(await readFile(file, "utf8"), invalid)
+})
+
+test("模型请求省略空思考档位，并原样发送合法档位", async t => {
     const root = await mkdtemp(join(tmpdir(), "nelvo-config-"))
     t.after(() => rm(root, {recursive: true, force: true}))
     const file = join(root, "config.toml")
@@ -50,10 +59,12 @@ test("模型请求省略空思考档位，并原样发送模型特有档位", as
         })
     })
 
-    for (const level of [undefined, "", "   ", "ultra"] as const) {
+    for (const level of [undefined, "", "   ", "low", "medium", "high", "xhigh", "max"] as const) {
         const setting = level === undefined ? "" : `thinkingLevel = ${JSON.stringify(level)}\n`
         await writeFile(file, model + setting)
-        const agent = await setupAgent(root, root, await loadConfig(file))
+        const config = await loadConfig(file)
+        assert.equal(config.model.thinkingLevel, level?.trim() || undefined)
+        const agent = await setupAgent(root, root, config)
         await agent.prompt("测试思考档位")
 
         assert.equal(fetchMock.mock.callCount(), 1)
@@ -67,7 +78,7 @@ test("模型请求省略空思考档位，并原样发送模型特有档位", as
     }
 })
 
-test("TUI 装配内置工具，并将项目指令和已发现的 skills 提供给 Agent", async t => {
+test("Runtime 装配内置工具，并将项目指令和已发现的 skills 提供给 Agent", async t => {
     const workDir = await mkdtemp(join(tmpdir(), "nelvo-setup-"))
     t.after(() => rm(workDir, {recursive: true, force: true}))
     const configDir = join(workDir, "config")

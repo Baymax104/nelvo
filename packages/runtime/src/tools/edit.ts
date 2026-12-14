@@ -1,8 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { Type } from "@sinclair/typebox"
-import { defineTool } from "@nelvo/agent"
-import { countFileLineChanges, type FileLineChanges } from "../../utils/file-changes.ts"
+import { countFileLineChanges, type FileLineChanges } from "../utils/file-changes.ts"
+import { defineTool } from "../tool.ts"
 
 const EditParameters = Type.Object({
     path: Type.String({minLength: 1, description: "The absolute or relative path of the file to edit."}),

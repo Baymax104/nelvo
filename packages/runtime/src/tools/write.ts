@@ -1,8 +1,8 @@
+import { Type } from "@sinclair/typebox"
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
-import { Type } from "@sinclair/typebox"
-import { defineTool } from "@nelvo/agent"
-import { countFileLineChanges, type FileLineChanges } from "../../utils/file-changes.ts"
+import { defineTool } from "../tool.ts"
+import { countFileLineChanges, type FileLineChanges } from "../utils/file-changes.ts"
 
 const WriteParameters = Type.Object({
     path: Type.String({minLength: 1, description: "The absolute or relative path of the file to write."}),

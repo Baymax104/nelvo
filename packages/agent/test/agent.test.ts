@@ -1,7 +1,7 @@
+import type { Message } from "@nelvo/llm"
+import { Type } from "@sinclair/typebox"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Type } from "@sinclair/typebox"
-import type { Message } from "@nelvo/llm"
 import { Agent } from "../src/agent.ts"
 import type { AgentConfig, AgentEvent, AgentTool } from "../src/types.ts"
 import { createModelServer, deferred } from "../test-support/model-server.ts"
@@ -154,7 +154,7 @@ test("多个配置 Builder 应用到最新配置，读取和事件快照均隔�
         }
         snapshots.push(event.config)
         event.config.model.id = "污染模型"
-        event.config.options.thinkingLevel = "污染档位"
+        event.config.options.thinkingLevel = "medium"
         event.config.tools.length = 0
     })
     const first = agent.configure().setSystemPrompt("新提示词")
@@ -167,7 +167,7 @@ test("多个配置 Builder 应用到最新配置，读取和事件快照均隔�
     assert.equal(current.systemPrompt, "新提示词")
     assert.equal(current.options.thinkingLevel, "high")
     current.model.id = "修改快照模型"
-    current.options.thinkingLevel = "修改快照档位"
+    current.options.thinkingLevel = "max"
     current.tools.length = 0
     await agent.prompt("问题")
     assert.equal(requests[0]?.model, model.id)

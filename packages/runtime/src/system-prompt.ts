@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
 import type { RuntimeContext, Skill } from "./types.ts"
-import { readOptionalTextFile } from "../utils/file.ts"
+import { readOptionalTextFile } from "./utils/file.ts"
 import type { AgentTool } from "@nelvo/agent"
 
 

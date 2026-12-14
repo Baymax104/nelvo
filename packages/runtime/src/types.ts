@@ -1,3 +1,4 @@
+import type { AgentOptions } from "@nelvo/agent"
 import { type Static, Type } from "@sinclair/typebox"
 
 export type RuntimeContext = {
@@ -28,4 +29,6 @@ export const ConfigSchema = Type.Object({
     }, {additionalProperties: false})),
 }, {additionalProperties: false})
 
-export type Config = Static<typeof ConfigSchema>
+export type Config = Static<typeof ConfigSchema> & {
+    model: Pick<AgentOptions, "thinkingLevel">
+}

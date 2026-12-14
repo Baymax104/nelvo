@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { parse } from "yaml"
 import type { Skill } from "./types.ts"
-import { listDirectories, readOptionalTextFile, resolvePath } from "../utils/file.ts"
+import { listDirectories, readOptionalTextFile, resolvePath } from "./utils/file.ts"
 
 
 export async function loadSkills(

@@ -10,8 +10,10 @@
 ## 目录结构
 
 ```text
-apps/                 # 应用，每个子目录是独立 workspace 包
-packages/             # 共享库，每个子目录是独立 workspace 包
+apps/tui/             # 终端界面与 Agent 事件适配
+packages/runtime/     # 配置加载、技能发现、系统提示词、内置工具与 Agent 装配
+packages/agent/       # Agent 核心
+packages/llm/         # 模型调用
 package.json          # 根目录脚本和开发依赖
 pnpm-workspace.yaml   # workspace 包路径
 tsconfig.base.json    # 共享 TypeScript 编译配置
@@ -51,7 +53,7 @@ apiKey = "填写你的 API 密钥"
 # thinkingLevel = "high"
 ```
 
-`[model].thinkingLevel` 可选。省略或留空时沿用模型默认行为。填写时使用模型 API 支持的档位，Nelvo 会原样发送。已有配置中的 `[runtime].temperature` 和 `[runtime].maxTokens` 需要删除。
+`[model].thinkingLevel` 可选。省略或留空时沿用模型默认行为。请从 `low`、`medium`、`high`、`xhigh`、`max` 中选择模型支持的档位，其他值会导致配置加载失败。已有配置中的 `[runtime].temperature` 和 `[runtime].maxTokens` 需要删除。
 
 在交互式终端中按 Enter 发送、Ctrl+J 换行、Ctrl+C 退出。输入框支持粘贴多行文本。会话历史保存在当前进程。
 
