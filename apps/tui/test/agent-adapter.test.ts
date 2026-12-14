@@ -12,7 +12,7 @@ import {
     visibleWidth,
 } from "@earendil-works/pi-tui"
 import type {Agent, LoopEvent} from "@nelvo/agent"
-import {attachAgent} from "../src/agent-adapter.ts"
+import {attachAgent} from "../src/ui/agent-adapter.ts"
 
 function createHarness(t: TestContext, fullscreen = true) {
     let onInput: ((data: string) => void) | undefined

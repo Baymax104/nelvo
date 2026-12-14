@@ -1,7 +1,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { matchesKey, ProcessTerminal, TuiAltScreen } from "@earendil-works/pi-tui"
-import { attachAgent } from "./agent-adapter.ts"
+import { attachAgent } from "./ui/agent-adapter.ts"
 import { ensureDirectory, requireDirectory, resolvePath } from "./utils/file.ts"
 import { loadConfig } from "./runtime/config.ts"
 import { setupAgent } from "./runtime/setup.ts"
