@@ -1,5 +1,5 @@
 import type { Message } from "@nelvo/llm"
-import type { AgentConfig, AgentEvent, LoopContext, LoopEvent } from "./types.ts"
+import type { AgentConfig, AgentEvent, CurrentRun, LoopContext, LoopEvent, RunResult } from "./types.ts"
 import { EventBus, type EventListener } from "./utils/event-bus.ts"
 import { randomUUID } from "node:crypto"
 import { runAgentLoop } from "./agent-loop.ts"
@@ -10,7 +10,7 @@ export class Agent {
     private readonly messages: Message[]
     private eventBus = new EventBus<AgentEvent>()
     private _config: AgentConfig
-    private currentRunId: string | undefined
+    private currentRun?: CurrentRun
 
     constructor(config: AgentConfig, initialMessages: Message[] = []) {
         this._config = config
@@ -18,13 +18,12 @@ export class Agent {
     }
 
 
-    async prompt(prompt: string) {
-        if (this.currentRunId !== undefined) {
+    async prompt(prompt: string): Promise<RunResult> {
+        if (this.currentRun !== undefined) {
             throw new Error("Agent is already running.")
         }
-        // Agent is not running, initialize run id
-        const runId = randomUUID()
-        this.currentRunId = runId
+        // Agent is not running, initialize it
+        this.initCurrentRun()
 
         const context: LoopContext = {
             systemPrompt: this._config.systemPrompt,
@@ -33,15 +32,16 @@ export class Agent {
         }
         const userMessage = {role: "user" as const, id: randomUUID() as string, content: prompt}
         try {
-            await runAgentLoop(
+            return await runAgentLoop(
                 userMessage,
                 this._config.model,
                 context,
-                event => this.handleLoopEvent(event, runId),
+                event => this.handleLoopEvent(event, this.currentRun!.id),
                 this._config.options,
+                this.currentRun!.abortController.signal
             )
         } finally {
-            this.currentRunId = undefined
+            this.clearCurrentRun()
         }
     }
 
@@ -55,6 +55,17 @@ export class Agent {
                 break
         }
         await this.eventBus.emit({...event, runId})
+    }
+
+    private initCurrentRun() {
+        this.currentRun = {
+            id: randomUUID(),
+            abortController: new AbortController()
+        }
+    }
+
+    private clearCurrentRun() {
+        this.currentRun = undefined
     }
 
     get config(): AgentConfig {
@@ -82,5 +93,9 @@ export class Agent {
                 config: this.config,
             })
         })
+    }
+
+    cancel() {
+        this.currentRun?.abortController.abort()
     }
 }

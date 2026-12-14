@@ -9,13 +9,14 @@ export async function runAgentLoop(
     context: LoopContext,
     emit: LoopEventEmitter,
     options?: AgentOptions,
+    signal?: AbortSignal
 ): Promise<RunResult> {
     await emit({type: "run_start"})
 
     const maxTurns = options?.maxTurns ?? 20
     if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) {
         const error = new Error(`Max Turns (${maxTurns}) is not allowed.`)
-        await emit({type: "error", error})
+        await emit({type: "run_end", finishReason: "error", error})
         return {finishReason: "error", error}
     }
 
@@ -30,8 +31,10 @@ export async function runAgentLoop(
 
     while (turn < maxTurns) {
         try {
-            const {assistantMessage, toolResults} = await runAgentTurn(runContext, model, emit, options)
+            signal?.throwIfAborted()
+            const {assistantMessage, toolResults} = await runAgentTurn(runContext, model, emit, options, signal)
             runContext.messages.push(assistantMessage, ...toolResults)
+            signal?.throwIfAborted()
             // no more tool call
             if (toolResults.length === 0) {
                 await emit({type: "run_end", finishReason: "completed"})
@@ -40,10 +43,15 @@ export async function runAgentLoop(
             retry = 0  // refresh retry
             turn++
         } catch (e) {
+            if (signal?.aborted) {
+                await emit({type: "run_end", finishReason: "cancelled"})
+                return {finishReason: "cancelled"}
+            }
+
             // retry with the same history
             if (retry >= 5) {
                 const error = e instanceof Error ? e : new Error(String(e))
-                await emit({type: "error", error})
+                await emit({type: "run_end", finishReason: "error", error})
                 return {finishReason: "error", error}
             }
             retry++
@@ -60,12 +68,14 @@ async function runAgentTurn(
     model: Model,
     emit: LoopEventEmitter,
     options?: AgentOptions,
+    signal?: AbortSignal
 ): Promise<TurnResult> {
     await emit({type: "turn_start"})
     let assistantMessage: AssistantMessage | undefined = undefined
 
     // collect stream event
-    for await (const event of stream(model, context, options)) {
+    for await (const event of stream(model, context, {...options, signal})) {
+        signal?.throwIfAborted()
         switch (event.type) {
             case "error":
                 throw event.error
@@ -98,7 +108,7 @@ async function runAgentTurn(
     const executions = assistantMessage.content
         .filter(it => it.type === "toolCall")
         .map(it => ({tool: toolMap.get(it.name), toolCall: it}))
-    const toolResults = await executeAgentTools(executions, emit)
+    const toolResults = await executeAgentTools(executions, emit, signal)
 
     for (const message of toolResults) {
         await emit({type: "message_start", role: "tool"})
@@ -109,31 +119,41 @@ async function runAgentTurn(
     return {assistantMessage, toolResults}
 }
 
-async function executeAgentTools(executions: ToolExecution[], emit: LoopEventEmitter): Promise<ToolResult[]> {
+async function executeAgentTools(executions: ToolExecution[], emit: LoopEventEmitter, signal?: AbortSignal): Promise<ToolResult[]> {
     const isSequential = executions.some(it => it.tool?.executeMode === "sequential")
     const results: ToolResult[] = []
     if (isSequential) {
         for (const execution of executions) {
-            results.push(await executeSingleTool(execution, emit))
+            results.push(await executeSingleTool(execution, emit, signal))
         }
     } else {
-        const tasks = executions.map(async execution => executeSingleTool(execution, emit))
+        const tasks = executions.map(async execution => executeSingleTool(execution, emit, signal))
         results.push(...(await Promise.all(tasks)))
     }
     return results
 }
 
-async function executeSingleTool(execution: ToolExecution, emit: LoopEventEmitter): Promise<ToolResult> {
+async function executeSingleTool(execution: ToolExecution, emit: LoopEventEmitter, signal?: AbortSignal): Promise<ToolResult> {
     const {tool, toolCall} = execution
+    if (signal?.aborted) {
+        return {
+            toolCallId: toolCall.id,
+            role: "tool",
+            content: "Tool execution cancelled.",
+            isError: true,
+        }
+    }
     await emit({type: "tool_execute_start", toolCall})
     let toolResult: ToolResult
     try {
+        signal?.throwIfAborted()
         if (!tool) {
             throw new Error(`No such tool ${toolCall.name} was found.`)
         }
         const args: unknown = structuredClone(toolCall.arguments)
         Value.Assert(tool.parameters, args)
         const result = await tool.execute(args, {
+            signal,
             onUpdate: async progress => await emit({type: "tool_execute_update", toolCall, progress}),
         })
         toolResult = {

@@ -3,6 +3,7 @@ import type {
     Context,
     Message,
     Model,
+    StreamConfig,
     StreamEvent,
     StreamOptions,
     ToolCall,
@@ -15,11 +16,10 @@ import type { Static, TSchema } from "@sinclair/typebox"
 
 export type MessageUpdateEvent = Extract<StreamEvent, { type: `text_${string}` | `toolcall_${string}` }>
 
-
 export type LoopEvent =
     // agent run
     | { type: "run_start" }
-    | { type: "run_end"; finishReason: "completed" | "maxTurns" | "error" }
+    | ({ type: "run_end" } & RunResult)
 
     // agent turn
     | { type: "turn_start" }
@@ -35,9 +35,6 @@ export type LoopEvent =
     | { type: "tool_execute_start"; toolCall: ToolCall }
     | { type: "tool_execute_update"; toolCall: ToolCall; progress: number }
     | { type: "tool_execute_end"; toolCall: ToolCall; toolResult: ToolResult }
-
-    // error
-    | { type: "error", error: Error }
 
 
 export type LoopEventEmitter = EventListener<LoopEvent>
@@ -59,6 +56,7 @@ export type ToolExecution = {
 }
 
 export type ToolExecuteContext = {
+    signal?: AbortSignal
     onUpdate: (progress: number) => Promise<void>
 }
 
@@ -79,12 +77,13 @@ export type TurnResult = {
 
 export type AgentOptions = {
     maxTurns?: number
-} & StreamOptions
+} & StreamConfig
 
-export type RunResult = {
-    finishReason: "completed" | "maxTurns" | "error"
-    error?: Error
-}
+export type RunResult =
+    | { finishReason: "completed" }
+    | { finishReason: "maxTurns" }
+    | { finishReason: "cancelled" }
+    | { finishReason: "error"; error: Error }
 
 export type AgentConfig = {
     model: Model,
@@ -97,7 +96,10 @@ export type AgentEvent =
     | (LoopEvent & { runId: string })
     | { type: "config_update"; config: AgentConfig }
 
-
+export type CurrentRun = {
+    id: string
+    abortController: AbortController
+}
 
 export type ToolFactory<
     Parameter extends TSchema = TSchema,

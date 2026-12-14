@@ -27,6 +27,7 @@ test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历
     const context: LoopContext = { systemPrompt: "助手", messages: [], tools: [] }
     const result = await runAgentLoop(user, model, context, event => { events.push(event) }, { apiKey: "test" })
     assert.deepEqual(result, { finishReason: "completed" })
+    assert.deepEqual(events.at(-1), { type: "run_end", ...result })
     assert.deepEqual(context.messages, [])
     assert.deepEqual(requests[0]?.messages, [
         { role: "system", content: "助手" }, { role: "user", content: user.content },
@@ -134,6 +135,8 @@ test("全部并行工具可同时开始，结果消息仍按调用顺序排列",
     assert.ok(turn?.type === "turn_end")
     assert.deepEqual(turn.toolResults.map(output => output.content), ["first", "second"])
     assert.equal(result.finishReason, "maxTurns")
+    assert.deepEqual(events.filter(event => event.type === "run_end"), [{ type: "run_end", ...result }])
+    assert.equal(events.at(-1)?.type, "run_end")
 })
 
 test("同一批包含串行工具时，所有调用依次等待执行完成", async t => {
@@ -153,6 +156,47 @@ test("同一批包含串行工具时，所有调用依次等待执行完成", as
     assert.equal(requests.length, 1)
 })
 
+for (const executeMode of ["parallel", "sequential"] as const) {
+    test(`${executeMode} 工具收到当前 Run 的信号并在取消后完成清理`, async t => {
+        const controller = new AbortController()
+        const signals: (AbortSignal | undefined)[] = []
+        const order: string[] = []
+        const tool = createTool("lookup", {
+            executeMode,
+            execute: async ({ value }, { signal }) => {
+                signals.push(signal)
+                if (value === 2) controller.abort()
+                await Promise.resolve()
+                order.push("cleanup")
+                signal?.throwIfAborted()
+                return { content: "完成" }
+            },
+        })
+        const { model, requests } = await createModelServer(t, () => ({
+            calls: [1, 2].map(value => ({ name: tool.name, arguments: { value } })),
+        }))
+        const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [tool] },
+            event => { if (event.type === "run_end") order.push(event.type) },
+            { apiKey: "test" }, controller.signal)
+        assert.equal(signals.length, 2)
+        for (const signal of signals) assert.equal(signal, controller.signal)
+        assert.deepEqual(order, ["cleanup", "cleanup", "run_end"])
+        assert.deepEqual(result, { finishReason: "cancelled" })
+        assert.equal(requests.length, 1)
+    })
+}
+
+test("预先取消的 Run 不请求模型也不重试", async t => {
+    const { model, requests } = await createModelServer(t, () => ({ text: "意外请求" }))
+    const events: LoopEvent[] = []
+    const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [] },
+        event => { events.push(event) }, { apiKey: "test" }, AbortSignal.abort())
+    assert.equal(requests.length, 0)
+    assert.deepEqual(result, { finishReason: "cancelled" })
+    assert.deepEqual(events.filter(e => e.type === "run_end" || e.type === "turn_retry"),
+        [{ type: "run_end", ...result }])
+})
+
 for (const maxTurns of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
     test(`maxTurns=${maxTurns} 在请求模型前终止`, async () => {
         const events: LoopEvent[] = []
@@ -160,8 +204,8 @@ for (const maxTurns of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
             id: "unused", provider: "test", api: "openai-completions", baseUrl: "http://127.0.0.1:1",
         }, { systemPrompt: "", messages: [], tools: [] }, event => { events.push(event) }, { maxTurns })
         assert.equal(result.finishReason, "error")
-        assert.match(result.error!.message, /Max Turns/)
-        assert.deepEqual(events.map(event => event.type), ["run_start", "error"])
+        assert.match(result.error.message, /Max Turns/)
+        assert.deepEqual(events, [{ type: "run_start" }, { type: "run_end", ...result }])
     })
 }
 
@@ -177,17 +221,17 @@ test("模型失败后使用相同历史重试，成功后正常完成", async t 
     assert.equal(events.filter(event => event.type === "message_end" && event.message.role === "assistant").length, 1)
 })
 
-test("连续失败最多重试五次，error 是终止事件", async t => {
+test("连续失败最多重试五次，最后只发送一次带错误的 run_end", async t => {
     const { model, requests } = await createModelServer(t, () => ({ finishReason: "length" }))
     const events: LoopEvent[] = []
     const result = await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools: [] },
         event => { events.push(event) }, { apiKey: "test" })
     assert.equal(requests.length, 6)
     assert.equal(result.finishReason, "error")
-    assert.match(result.error!.message, /Stream denied/)
+    assert.match(result.error.message, /Stream denied/)
     assert.deepEqual(events.filter(event => event.type === "turn_retry").map(event => event.retry), [1, 2, 3, 4, 5])
-    assert.equal(events.at(-1)?.type, "error")
-    assert.equal(events.some(event => event.type === "run_end"), false)
+    assert.deepEqual(events.filter(event => event.type === "run_end"), [{ type: "run_end", ...result }])
+    assert.equal(events.at(-1)?.type, "run_end")
 })
 
 test("成功完成工具轮次后重置重试次数", async t => {
