@@ -1,310 +1,474 @@
-import type { Message } from "@nelvo/llm"
-import { Type } from "@sinclair/typebox"
-import assert from "node:assert/strict"
-import { test } from "node:test"
-import { Agent } from "../src/agent.ts"
-import type { AgentConfig, AgentEvent, AgentTool } from "../src/types.ts"
-import { createModelServer, deferred } from "../test-support/model-server.ts"
+import type { Message } from "@nelvo/llm";
+import { Type } from "@sinclair/typebox";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Agent } from "../src/agent.ts";
+import type { AgentConfig, AgentEvent, AgentTool } from "../src/types.ts";
+import { createModelServer, deferred } from "../test-support/model-server.ts";
 
 function config(model: AgentConfig["model"]): AgentConfig {
-    return { model, systemPrompt: "初始提示词", tools: [], options: { apiKey: "test", thinkingLevel: "low" } }
+  return {
+    model,
+    systemPrompt: "初始提示词",
+    tools: [],
+    options: { apiKey: "test", thinkingLevel: "low" },
+  };
 }
 
-test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID", async t => {
-    const { model, requests } = await createModelServer(t, (_, index) => ({ text: `答复${index}` }))
-    const initial: Message[] = [{ id: "initial", role: "user", content: "历史消息" }]
-    const agent = new Agent(config(model), initial)
-    const events: AgentEvent[] = []
-    agent.subscribe(event => { events.push(event) })
-    await agent.prompt("第一问")
-    await agent.prompt("第二问")
-    assert.deepEqual(requests[1]?.messages.map(message => message.content),
-        ["初始提示词", "历史消息", "第一问", "答复0", "第二问"])
-    assert.deepEqual(requests[1]?.messages.find(message => message.role === "assistant"),
-        { role: "assistant", content: "答复0" })
-    const starts = events.filter(event => event.type === "run_start")
-    assert.equal(starts.length, 2)
-    assert.notEqual(starts[0]!.runId, starts[1]!.runId)
-    const userEvents = events.filter(event => event.type === "message_end" && event.message.role === "user")
-    assert.equal(userEvents.length, 2)
-    for (const [index, event] of userEvents.entries()) {
-        assert.ok(event.type === "message_end" && event.message.role === "user")
-        assert.ok(event.message.id)
-        assert.equal(event.runId, starts[index]!.runId)
-    }
-    assert.ok(userEvents[0]?.type === "message_end" && userEvents[0].message.role === "user")
-    assert.ok(userEvents[1]?.type === "message_end" && userEvents[1].message.role === "user")
-    assert.notEqual(userEvents[0].message.id, userEvents[1].message.id)
-    const split = events.findIndex(event => event.type === "run_start" && event.runId === starts[1]!.runId)
-    assert.ok(events.slice(0, split).every(event => "runId" in event && event.runId === starts[0]!.runId))
-    assert.ok(events.slice(split).every(event => "runId" in event && event.runId === starts[1]!.runId))
-})
+test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID", async (t) => {
+  const { model, requests } = await createModelServer(t, (_, index) => ({
+    text: `答复${index}`,
+  }));
+  const initial: Message[] = [
+    { id: "initial", role: "user", content: "历史消息" },
+  ];
+  const agent = new Agent(config(model), initial);
+  const events: AgentEvent[] = [];
+  agent.subscribe((event) => {
+    events.push(event);
+  });
+  await agent.prompt("第一问");
+  await agent.prompt("第二问");
+  assert.deepEqual(
+    requests[1]?.messages.map((message) => message.content),
+    ["初始提示词", "历史消息", "第一问", "答复0", "第二问"],
+  );
+  assert.deepEqual(
+    requests[1]?.messages.find((message) => message.role === "assistant"),
+    { role: "assistant", content: "答复0" },
+  );
+  const starts = events.filter((event) => event.type === "run_start");
+  assert.equal(starts.length, 2);
+  assert.notEqual(starts[0]!.runId, starts[1]!.runId);
+  const userEvents = events.filter(
+    (event) => event.type === "message_end" && event.message.role === "user",
+  );
+  assert.equal(userEvents.length, 2);
+  for (const [index, event] of userEvents.entries()) {
+    assert.ok(event.type === "message_end" && event.message.role === "user");
+    assert.ok(event.message.id);
+    assert.equal(event.runId, starts[index]!.runId);
+  }
+  assert.ok(
+    userEvents[0]?.type === "message_end" &&
+      userEvents[0].message.role === "user",
+  );
+  assert.ok(
+    userEvents[1]?.type === "message_end" &&
+      userEvents[1].message.role === "user",
+  );
+  assert.notEqual(userEvents[0].message.id, userEvents[1].message.id);
+  const split = events.findIndex(
+    (event) => event.type === "run_start" && event.runId === starts[1]!.runId,
+  );
+  assert.ok(
+    events
+      .slice(0, split)
+      .every((event) => "runId" in event && event.runId === starts[0]!.runId),
+  );
+  assert.ok(
+    events
+      .slice(split)
+      .every((event) => "runId" in event && event.runId === starts[1]!.runId),
+  );
+});
 
-test("Agent 在工具续跑、跨 run 和 JSON 恢复后保留 Responses 协议数据", {timeout: 5000}, async t => {
+test(
+  "Agent 在工具续跑、跨 run 和 JSON 恢复后保留 Responses 协议数据",
+  { timeout: 5000 },
+  async (t) => {
     const model: AgentConfig["model"] = {
-        id: "test-model", provider: "openai", api: "openai-responses", baseUrl: "https://example.invalid/v1",
-    }
-    const reasoning = {type: "reasoning", id: "rs_1", summary: [], encrypted_content: "encrypted-reasoning"}
-    const call = {type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: "{}"}
+      id: "test-model",
+      provider: "openai",
+      api: "openai-responses",
+      baseUrl: "https://example.invalid/v1",
+    };
+    const reasoning = {
+      type: "reasoning",
+      id: "rs_1",
+      summary: [],
+      encrypted_content: "encrypted-reasoning",
+    };
+    const call = {
+      type: "function_call",
+      id: "fc_1",
+      call_id: "call_1",
+      name: "lookup",
+      arguments: "{}",
+    };
     const reply = (id: string, text: string) => ({
-        type: "message", id, role: "assistant", status: "completed", phase: "final_answer",
-        content: [{type: "output_text", text, annotations: []}],
-    })
+      type: "message",
+      id,
+      role: "assistant",
+      status: "completed",
+      phase: "final_answer",
+      content: [{ type: "output_text", text, annotations: [] }],
+    });
     const outputs = [
-        [reasoning, call],
-        [reply("msg_2", "查询完成")],
-        [reply("msg_3", "再次确认")],
-        [reply("msg_4", "恢复完成")],
-    ]
-    const requests: {input: unknown[]}[] = []
-    t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
-        assert.equal(String(url), `${model.baseUrl}/responses`)
-        const output = outputs[requests.length]
-        assert.ok(output, "不应发出额外请求")
-        requests.push(JSON.parse(String(init?.body)))
+      [reasoning, call],
+      [reply("msg_2", "查询完成")],
+      [reply("msg_3", "再次确认")],
+      [reply("msg_4", "恢复完成")],
+    ];
+    const requests: { input: unknown[] }[] = [];
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: RequestInfo | URL, init?: RequestInit) => {
+        assert.equal(String(url), `${model.baseUrl}/responses`);
+        const output = outputs[requests.length];
+        assert.ok(output, "不应发出额外请求");
+        requests.push(JSON.parse(String(init?.body)));
         const event = {
-            type: "response.completed", sequence_number: 0,
-            response: {id: `resp_${requests.length}`, status: "completed", output},
-        }
-        return new Response(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`, {
-            headers: {"content-type": "text/event-stream"},
-        })
-    })
+          type: "response.completed",
+          sequence_number: 0,
+          response: {
+            id: `resp_${requests.length}`,
+            status: "completed",
+            output,
+          },
+        };
+        return new Response(
+          `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+          {
+            headers: { "content-type": "text/event-stream" },
+          },
+        );
+      },
+    );
     const tool: AgentTool = {
-        name: "lookup", description: "查询", parameters: Type.Object({}), executeMode: "parallel",
-        execute: async () => ({content: "订单已发货"}),
-    }
-    const agentConfig = {...config(model), tools: [tool]}
-    const agent = new Agent(agentConfig)
-    const history: Message[] = []
-    agent.subscribe(event => {
-        if (event.type === "message_end") history.push(event.message)
-    })
+      name: "lookup",
+      description: "查询",
+      parameters: Type.Object({}),
+      executeMode: "parallel",
+      execute: async () => ({ content: "订单已发货" }),
+    };
+    const agentConfig = { ...config(model), tools: [tool] };
+    const agent = new Agent(agentConfig);
+    const history: Message[] = [];
+    agent.subscribe((event) => {
+      if (event.type === "message_end") history.push(event.message);
+    });
 
-    await agent.prompt("查询订单")
+    await agent.prompt("查询订单");
     const firstInput = [
-        {role: "user", content: "查询订单"}, ...outputs[0]!,
-        {type: "function_call_output", call_id: "call_1", output: "订单已发货"},
-    ]
-    assert.deepEqual(requests[1]?.input, firstInput)
+      { role: "user", content: "查询订单" },
+      ...outputs[0]!,
+      { type: "function_call_output", call_id: "call_1", output: "订单已发货" },
+    ];
+    assert.deepEqual(requests[1]?.input, firstInput);
 
-    await agent.prompt("再确认一下")
-    const secondInput = [...firstInput, ...outputs[1]!, {role: "user", content: "再确认一下"}]
-    assert.deepEqual(requests[2]?.input, secondInput)
+    await agent.prompt("再确认一下");
+    const secondInput = [
+      ...firstInput,
+      ...outputs[1]!,
+      { role: "user", content: "再确认一下" },
+    ];
+    assert.deepEqual(requests[2]?.input, secondInput);
 
-    const restored = new Agent(agentConfig, JSON.parse(JSON.stringify(history)) as Message[])
-    await restored.prompt("恢复会话")
+    const restored = new Agent(
+      agentConfig,
+      JSON.parse(JSON.stringify(history)) as Message[],
+    );
+    await restored.prompt("恢复会话");
     assert.deepEqual(requests[3]?.input, [
-        ...secondInput, ...outputs[2]!, {role: "user", content: "恢复会话"},
-    ])
-    assert.equal(requests.length, 4)
-})
+      ...secondInput,
+      ...outputs[2]!,
+      { role: "user", content: "恢复会话" },
+    ]);
+    assert.equal(requests.length, 4);
+  },
+);
 
 for (const phase of ["保存工具调用后", "工具启动时", "第二个工具执行中"]) {
-    test(`Agent 在最后一轮${phase}取消，跳过剩余工具并补齐历史`, async t => {
-        const calls = Array.from({ length: 3 }, () => ({ name: "lookup", arguments: {} }))
-        const { model, requests } = await createModelServer(t, (_, i) => i === 0 ? { calls } : { text: "恢复" })
-        let executed = 0
-        const tool: AgentTool = {
-            name: "lookup", description: "查询", parameters: Type.Object({}), executeMode: "sequential",
-            async execute(_, { signal }) {
-                if (++executed === 2) agent.cancel()
-                signal?.throwIfAborted()
-                return { content: "成功" }
-            },
-        }
-        const agent = new Agent({ ...config(model), tools: [tool], options: { apiKey: "test", maxTurns: 1 } })
-        const results: Message[] = []
-        const unsubscribe = agent.subscribe(event => {
-            if (event.type === "message_end") {
-                if (event.message.role === "assistant" && phase === "保存工具调用后") agent.cancel()
-                if (event.message.role === "tool") results.push(event.message)
-            }
-            if (event.type === "tool_execute_start" && phase === "工具启动时") agent.cancel()
-        })
-        assert.deepEqual(await agent.prompt("查询"), { finishReason: "cancelled" })
-        unsubscribe()
-        assert.equal(executed, phase === "第二个工具执行中" ? 2 : 0)
-        assert.equal(results.length, 3)
-        for (const [i, result] of results.entries()) {
-            assert.equal(result.role, "tool")
-            if (executed && i === 0) assert.equal(result.content, "成功")
-            else assert.equal(result.isError, true)
-        }
-        assert.deepEqual(await agent.prompt("继续"), { finishReason: "completed" })
-        const history = requests[1]?.messages.filter(m => m.role === "tool")
-        assert.deepEqual(history?.map(m => m.tool_call_id), ["call-0-0", "call-0-1", "call-0-2"])
-    })
+  test(`Agent 在最后一轮${phase}取消，跳过剩余工具并补齐历史`, async (t) => {
+    const calls = Array.from({ length: 3 }, () => ({
+      name: "lookup",
+      arguments: {},
+    }));
+    const { model, requests } = await createModelServer(t, (_, i) =>
+      i === 0 ? { calls } : { text: "恢复" },
+    );
+    let executed = 0;
+    const tool: AgentTool = {
+      name: "lookup",
+      description: "查询",
+      parameters: Type.Object({}),
+      executeMode: "sequential",
+      async execute(_, { signal }) {
+        if (++executed === 2) agent.cancel();
+        signal?.throwIfAborted();
+        return { content: "成功" };
+      },
+    };
+    const agent = new Agent({
+      ...config(model),
+      tools: [tool],
+      options: { apiKey: "test", maxTurns: 1 },
+    });
+    const results: Message[] = [];
+    const unsubscribe = agent.subscribe((event) => {
+      if (event.type === "message_end") {
+        if (event.message.role === "assistant" && phase === "保存工具调用后")
+          agent.cancel();
+        if (event.message.role === "tool") results.push(event.message);
+      }
+      if (event.type === "tool_execute_start" && phase === "工具启动时")
+        agent.cancel();
+    });
+    assert.deepEqual(await agent.prompt("查询"), { finishReason: "cancelled" });
+    unsubscribe();
+    assert.equal(executed, phase === "第二个工具执行中" ? 2 : 0);
+    assert.equal(results.length, 3);
+    for (const [i, result] of results.entries()) {
+      assert.equal(result.role, "tool");
+      if (executed && i === 0) assert.equal(result.content, "成功");
+      else assert.equal(result.isError, true);
+    }
+    assert.deepEqual(await agent.prompt("继续"), { finishReason: "completed" });
+    const history = requests[1]?.messages.filter((m) => m.role === "tool");
+    assert.deepEqual(
+      history?.map((m) => m.tool_call_id),
+      ["call-0-0", "call-0-1", "call-0-2"],
+    );
+  });
 }
 
 for (const phase of ["等待响应", "流式输出"]) {
-    test(`Agent 在${phase}时取消，只结束一次且能再次运行`, { timeout: 5000 }, async t => {
-        const entered = deferred()
-        const release = deferred()
-        const { model, requests } = await createModelServer(t, async (_, index) => {
-            if (index === 0 && phase === "等待响应") {
-                entered.resolve()
-                await release.promise
-            }
-            return { text: index === 0 ? "未完成" : "恢复" }
-        })
-        const agent = new Agent(config(model))
-        agent.cancel()
-        const events: AgentEvent[] = []
-        const unsubscribe = agent.subscribe(event => {
-            events.push(event)
-            if (phase === "流式输出" && event.type === "message_update" && event.event.type === "text_delta") {
-                agent.cancel()
-            }
-        })
-        try {
-            const running = agent.prompt("第一问")
-            if (phase === "等待响应") {
-                await entered.promise
-                agent.cancel()
-            }
-            const result = await running
-            assert.deepEqual(result, { finishReason: "cancelled" })
-            const start = events[0]
-            assert.equal(start?.type, "run_start")
-            assert.deepEqual(events.filter(e => e.type === "run_end" || e.type === "turn_retry"),
-                [{ type: "run_end", runId: start.runId, ...result }])
-            assert.equal(events.at(-1)?.type, "run_end")
-            assert.equal(requests.length, 1)
-        } finally {
-            release.resolve()
-            unsubscribe()
+  test(
+    `Agent 在${phase}时取消，只结束一次且能再次运行`,
+    { timeout: 5000 },
+    async (t) => {
+      const entered = deferred();
+      const release = deferred();
+      const { model, requests } = await createModelServer(
+        t,
+        async (_, index) => {
+          if (index === 0 && phase === "等待响应") {
+            entered.resolve();
+            await release.promise;
+          }
+          return { text: index === 0 ? "未完成" : "恢复" };
+        },
+      );
+      const agent = new Agent(config(model));
+      agent.cancel();
+      const events: AgentEvent[] = [];
+      const unsubscribe = agent.subscribe((event) => {
+        events.push(event);
+        if (
+          phase === "流式输出" &&
+          event.type === "message_update" &&
+          event.event.type === "text_delta"
+        ) {
+          agent.cancel();
         }
-        assert.deepEqual(await agent.prompt("第二问"), { finishReason: "completed" })
-        assert.equal(requests.length, 2)
-        assert.equal(requests[1]?.messages.some(m => m.content === "未完成"), false)
-    })
+      });
+      try {
+        const running = agent.prompt("第一问");
+        if (phase === "等待响应") {
+          await entered.promise;
+          agent.cancel();
+        }
+        const result = await running;
+        assert.deepEqual(result, { finishReason: "cancelled" });
+        const start = events[0];
+        assert.equal(start?.type, "run_start");
+        assert.deepEqual(
+          events.filter((e) => e.type === "run_end" || e.type === "turn_retry"),
+          [{ type: "run_end", runId: start.runId, ...result }],
+        );
+        assert.equal(events.at(-1)?.type, "run_end");
+        assert.equal(requests.length, 1);
+      } finally {
+        release.resolve();
+        unsubscribe();
+      }
+      assert.deepEqual(await agent.prompt("第二问"), {
+        finishReason: "completed",
+      });
+      assert.equal(requests.length, 2);
+      assert.equal(
+        requests[1]?.messages.some((m) => m.content === "未完成"),
+        false,
+      );
+    },
+  );
 }
 
-test("Agent 运行中拒绝并发 prompt，完成后可再次运行", { timeout: 5000 }, async t => {
-    const entered = deferred()
-    const release = deferred()
+test(
+  "Agent 运行中拒绝并发 prompt，完成后可再次运行",
+  { timeout: 5000 },
+  async (t) => {
+    const entered = deferred();
+    const release = deferred();
     const { model, requests } = await createModelServer(t, async (_, index) => {
-        if (index === 0) {
-            entered.resolve()
-            await release.promise
-        }
-        return { text: "完成" }
-    })
-    const agent = new Agent(config(model))
-    const running = agent.prompt("第一问")
+      if (index === 0) {
+        entered.resolve();
+        await release.promise;
+      }
+      return { text: "完成" };
+    });
+    const agent = new Agent(config(model));
+    const running = agent.prompt("第一问");
     try {
-        await entered.promise
-        await assert.rejects(agent.prompt("并发问题"), /already running/)
-        assert.equal(requests.length, 1)
+      await entered.promise;
+      await assert.rejects(agent.prompt("并发问题"), /already running/);
+      assert.equal(requests.length, 1);
     } finally {
-        release.resolve()
-        await running
+      release.resolve();
+      await running;
     }
-    await agent.prompt("第二问")
-    assert.equal(requests.length, 2)
-    assert.equal(requests[1]?.messages.some(message => message.content === "并发问题"), false)
-})
+    await agent.prompt("第二问");
+    assert.equal(requests.length, 2);
+    assert.equal(
+      requests[1]?.messages.some((message) => message.content === "并发问题"),
+      false,
+    );
+  },
+);
 
-test("Agent 错误结束后释放运行状态，允许修正配置再运行", async t => {
-    const { model, requests } = await createModelServer(t, () => ({ text: "恢复" }))
-    const agent = new Agent({ ...config(model), options: { apiKey: "test", maxTurns: 0 } })
-    const events: AgentEvent[] = []
-    agent.subscribe(event => { events.push(event) })
-    const failed = await agent.prompt("无效运行")
-    assert.equal(failed.finishReason, "error")
-    assert.match(failed.error.message, /Max Turns/)
-    const start = events[0]
-    assert.equal(start?.type, "run_start")
-    assert.deepEqual(events.at(-1), { type: "run_end", runId: start.runId, ...failed })
-    assert.equal(requests.length, 0)
-    await agent.configure().setMaxTurns(1).apply()
-    const recovered = await agent.prompt("恢复运行")
-    assert.equal(recovered.finishReason, "completed")
-    assert.equal(events.at(-1)?.type, "run_end")
-    assert.equal(requests.length, 1)
-    assert.equal(requests[0]?.messages.some(message => message.content === "无效运行"), false)
-})
+test("Agent 错误结束后释放运行状态，允许修正配置再运行", async (t) => {
+  const { model, requests } = await createModelServer(t, () => ({
+    text: "恢复",
+  }));
+  const agent = new Agent({
+    ...config(model),
+    options: { apiKey: "test", maxTurns: 0 },
+  });
+  const events: AgentEvent[] = [];
+  agent.subscribe((event) => {
+    events.push(event);
+  });
+  const failed = await agent.prompt("无效运行");
+  assert.equal(failed.finishReason, "error");
+  assert.match(failed.error.message, /Max Turns/);
+  const start = events[0];
+  assert.equal(start?.type, "run_start");
+  assert.deepEqual(events.at(-1), {
+    type: "run_end",
+    runId: start.runId,
+    ...failed,
+  });
+  assert.equal(requests.length, 0);
+  await agent.configure().setMaxTurns(1).apply();
+  const recovered = await agent.prompt("恢复运行");
+  assert.equal(recovered.finishReason, "completed");
+  assert.equal(events.at(-1)?.type, "run_end");
+  assert.equal(requests.length, 1);
+  assert.equal(
+    requests[0]?.messages.some((message) => message.content === "无效运行"),
+    false,
+  );
+});
 
-test("多个配置 Builder 应用到最新配置，读取和事件快照均隔离配置容器", async t => {
-    const { model, requests } = await createModelServer(t, () => ({ text: "完成" }))
-    const tool: AgentTool = {
-        name: "lookup", description: "查询", parameters: Type.Object({}), executeMode: "parallel",
-        execute: async () => ({ content: "结果" }),
+test("多个配置 Builder 应用到最新配置，读取和事件快照均隔离配置容器", async (t) => {
+  const { model, requests } = await createModelServer(t, () => ({
+    text: "完成",
+  }));
+  const tool: AgentTool = {
+    name: "lookup",
+    description: "查询",
+    parameters: Type.Object({}),
+    executeMode: "parallel",
+    execute: async () => ({ content: "结果" }),
+  };
+  const agent = new Agent({ ...config(model), tools: [tool] });
+  const snapshots: AgentConfig[] = [];
+  agent.subscribe((event) => {
+    if (event.type !== "config_update") {
+      return;
     }
-    const agent = new Agent({ ...config(model), tools: [tool] })
-    const snapshots: AgentConfig[] = []
-    agent.subscribe(event => {
-        if (event.type !== "config_update") {
-            return
-        }
-        snapshots.push(event.config)
-        event.config.model.id = "污染模型"
-        event.config.options.thinkingLevel = "medium"
-        event.config.tools.length = 0
-    })
-    const first = agent.configure().setSystemPrompt("新提示词")
-    const second = agent.configure().setOptions({ thinkingLevel: "high" })
-    await first.apply()
-    await second.apply()
-    assert.equal(snapshots.length, 2)
-    assert.equal(snapshots[0]?.options.maxTurns, undefined)
-    const current = agent.config
-    assert.equal(current.systemPrompt, "新提示词")
-    assert.equal(current.options.thinkingLevel, "high")
-    current.model.id = "修改快照模型"
-    current.options.thinkingLevel = "max"
-    current.tools.length = 0
-    await agent.prompt("问题")
-    assert.equal(requests[0]?.model, model.id)
-    assert.deepEqual(requests[0]?.tools.map(tool => tool.function.name), ["lookup"])
-    assert.equal(requests[0]?.messages[0]?.content, "新提示词")
-    assert.equal(requests[0]?.reasoning_effort, "high")
-    assert.notEqual(snapshots[0]?.model, snapshots[1]?.model)
-})
+    snapshots.push(event.config);
+    event.config.model.id = "污染模型";
+    event.config.options.thinkingLevel = "medium";
+    event.config.tools.length = 0;
+  });
+  const first = agent.configure().setSystemPrompt("新提示词");
+  const second = agent.configure().setOptions({ thinkingLevel: "high" });
+  await first.apply();
+  await second.apply();
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots[0]?.options.maxTurns, undefined);
+  const current = agent.config;
+  assert.equal(current.systemPrompt, "新提示词");
+  assert.equal(current.options.thinkingLevel, "high");
+  current.model.id = "修改快照模型";
+  current.options.thinkingLevel = "max";
+  current.tools.length = 0;
+  await agent.prompt("问题");
+  assert.equal(requests[0]?.model, model.id);
+  assert.deepEqual(
+    requests[0]?.tools.map((tool) => tool.function.name),
+    ["lookup"],
+  );
+  assert.equal(requests[0]?.messages[0]?.content, "新提示词");
+  assert.equal(requests[0]?.reasoning_effort, "high");
+  assert.notEqual(snapshots[0]?.model, snapshots[1]?.model);
+});
 
-test("运行期间更新配置和工具，从下一次 run 生效", async t => {
-    let executed = 0
-    const parameters = Type.Object({})
-    const tool: AgentTool<typeof parameters> = {
-        name: "original", description: "原工具", parameters, executeMode: "parallel",
-        execute: async () => { executed++; return { content: "原工具结果" } },
+test("运行期间更新配置和工具，从下一次 run 生效", async (t) => {
+  let executed = 0;
+  const parameters = Type.Object({});
+  const tool: AgentTool<typeof parameters> = {
+    name: "original",
+    description: "原工具",
+    parameters,
+    executeMode: "parallel",
+    execute: async () => {
+      executed++;
+      return { content: "原工具结果" };
+    },
+  };
+  const { model, requests } = await createModelServer(t, (_, index) =>
+    index === 0
+      ? { calls: [{ name: "original", arguments: {} }] }
+      : { text: "完成" },
+  );
+  const agent = new Agent({ ...config(model), tools: [tool] });
+  let changed = false;
+  agent.subscribe(async (event) => {
+    if (event.type === "run_start" && !changed) {
+      changed = true;
+      await agent
+        .configure()
+        .setSystemPrompt("新提示词")
+        .setTools([])
+        .setOptions({ thinkingLevel: "high" })
+        .apply();
     }
-    const { model, requests } = await createModelServer(t, (_, index) => index === 0
-        ? { calls: [{ name: "original", arguments: {} }] } : { text: "完成" })
-    const agent = new Agent({ ...config(model), tools: [tool] })
-    let changed = false
-    agent.subscribe(async event => {
-        if (event.type === "run_start" && !changed) {
-            changed = true
-            await agent.configure().setSystemPrompt("新提示词").setTools([])
-                .setOptions({ thinkingLevel: "high" }).apply()
-        }
-    })
-    await agent.prompt("第一问")
-    await agent.prompt("第二问")
-    assert.equal(executed, 1)
-    assert.equal(requests.length, 3)
-    for (const request of requests.slice(0, 2)) {
-        assert.equal(request.messages[0]?.content, "初始提示词")
-        assert.deepEqual(request.tools.map(tool => tool.function.name), ["original"])
-        assert.equal(request.reasoning_effort, "low")
-    }
-    assert.equal(requests[2]?.messages[0]?.content, "新提示词")
-    assert.deepEqual(requests[2]?.tools, [])
-    assert.equal(requests[2]?.reasoning_effort, "high")
-})
+  });
+  await agent.prompt("第一问");
+  await agent.prompt("第二问");
+  assert.equal(executed, 1);
+  assert.equal(requests.length, 3);
+  for (const request of requests.slice(0, 2)) {
+    assert.equal(request.messages[0]?.content, "初始提示词");
+    assert.deepEqual(
+      request.tools.map((tool) => tool.function.name),
+      ["original"],
+    );
+    assert.equal(request.reasoning_effort, "low");
+  }
+  assert.equal(requests[2]?.messages[0]?.content, "新提示词");
+  assert.deepEqual(requests[2]?.tools, []);
+  assert.equal(requests[2]?.reasoning_effort, "high");
+});
 
-test("订阅者失败不影响 Agent，取消订阅后不再接收事件", async t => {
-    const { model } = await createModelServer(t, () => ({ text: "完成" }))
-    const agent = new Agent(config(model))
-    agent.subscribe(() => { throw new Error("监听失败") })
-    const received: AgentEvent[] = []
-    const unsubscribe = agent.subscribe(event => { received.push(event) })
-    await agent.prompt("第一问")
-    assert.equal(received.at(-1)?.type, "run_end")
-    const count = received.length
-    unsubscribe()
-    await agent.prompt("第二问")
-    assert.equal(received.length, count)
-})
+test("订阅者失败不影响 Agent，取消订阅后不再接收事件", async (t) => {
+  const { model } = await createModelServer(t, () => ({ text: "完成" }));
+  const agent = new Agent(config(model));
+  agent.subscribe(() => {
+    throw new Error("监听失败");
+  });
+  const received: AgentEvent[] = [];
+  const unsubscribe = agent.subscribe((event) => {
+    received.push(event);
+  });
+  await agent.prompt("第一问");
+  assert.equal(received.at(-1)?.type, "run_end");
+  const count = received.length;
+  unsubscribe();
+  await agent.prompt("第二问");
+  assert.equal(received.length, count);
+});
