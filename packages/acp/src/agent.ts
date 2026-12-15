@@ -1,8 +1,17 @@
 import * as acp from "@agentclientprotocol/sdk"
 import pkg from "../package.json" with { type: "json" }
+import { AcpSession } from "./session.ts"
 
 export class AcpAgent {
+  private readonly configDir: string
+  private readonly sessions = new Map<string, AcpSession>()
+  private readonly pendingSessions = new Set<Promise<AcpSession>>()
+  private disposal?: Promise<void>
   private clientCapabilities: acp.ClientCapabilities = {}
+
+  constructor(configDir: string) {
+    this.configDir = configDir
+  }
 
   async initialize(params: acp.InitializeRequest): Promise<acp.InitializeResponse> {
     this.clientCapabilities = params.clientCapabilities ?? {}
@@ -15,5 +24,49 @@ export class AcpAgent {
       agentCapabilities: {},
       authMethods: [],
     }
+  }
+
+  async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
+    if (this.disposal) {
+      throw new Error("Agent is disposed.")
+    }
+    const creating = AcpSession.create(params.cwd, this.configDir)
+    this.pendingSessions.add(creating)
+
+    try {
+      const session = await creating
+      if (this.disposal) {
+        throw new Error("Agent is disposed.")
+      }
+      this.sessions.set(session.id, session)
+      return { sessionId: session.id }
+    } finally {
+      this.pendingSessions.delete(creating)
+    }
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposal) {
+      return this.disposal
+    }
+    const disposals = [
+      ...[...this.pendingSessions].map((it) =>
+        it.then(
+          (s) => s.dispose(),
+          () => {
+            // ignore create error
+          },
+        ),
+      ),
+      ...[...this.sessions.values()].map((it) => it.dispose()),
+    ]
+    this.sessions.clear()
+    this.disposal = Promise.allSettled(disposals).then((results) => {
+      const errors = results.filter((result) => result.status === "rejected").map((result) => result.reason)
+      if (errors.length) {
+        throw new AggregateError(errors, "Failed to dispose sessions.")
+      }
+    })
+    return this.disposal
   }
 }

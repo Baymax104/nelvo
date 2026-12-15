@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@nelvo/llm": "workspace:*",
-    "@sinclair/typebox": "^0.34.52"
+    "@sinclair/typebox": "^0.34.52",
+    "rxjs": "^7.8.2"
   }
 }

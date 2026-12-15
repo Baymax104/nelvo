@@ -2,6 +2,7 @@ import type { Message } from "@nelvo/llm"
 import { Type } from "@sinclair/typebox"
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { map } from "rxjs"
 import { Agent } from "../src/agent.ts"
 import type { AgentConfig, AgentEvent, AgentTool } from "../src/types.ts"
 import { createModelServer, deferred } from "../test-support/model-server.ts"
@@ -22,7 +23,7 @@ test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID"
   const initial: Message[] = [{ id: "initial", role: "user", content: "历史消息" }]
   const agent = new Agent(config(model), initial)
   const events: AgentEvent[] = []
-  agent.subscribe((event) => {
+  agent.events$.subscribe((event) => {
     events.push(event)
   })
   await agent.prompt("第一问")
@@ -116,7 +117,7 @@ test("Agent 在工具续跑、跨 run 和 JSON 恢复后保留 Responses 协议�
   const agentConfig = { ...config(model), tools: [tool] }
   const agent = new Agent(agentConfig)
   const history: Message[] = []
-  agent.subscribe((event) => {
+  agent.events$.subscribe((event) => {
     if (event.type === "message_end") history.push(event.message)
   })
 
@@ -163,7 +164,7 @@ for (const phase of ["保存工具调用后", "工具启动时", "第二个工�
       options: { apiKey: "test", maxTurns: 1 },
     })
     const results: Message[] = []
-    const unsubscribe = agent.subscribe((event) => {
+    const subscription = agent.events$.subscribe((event) => {
       if (event.type === "message_end") {
         if (event.message.role === "assistant" && phase === "保存工具调用后") agent.cancel()
         if (event.message.role === "tool") results.push(event.message)
@@ -171,7 +172,7 @@ for (const phase of ["保存工具调用后", "工具启动时", "第二个工�
       if (event.type === "tool_execute_start" && phase === "工具启动时") agent.cancel()
     })
     assert.deepEqual(await agent.prompt("查询"), { finishReason: "cancelled" })
-    unsubscribe()
+    subscription.unsubscribe()
     assert.equal(executed, phase === "第二个工具执行中" ? 2 : 0)
     assert.equal(results.length, 3)
     for (const [i, result] of results.entries()) {
@@ -202,7 +203,7 @@ for (const phase of ["等待响应", "流式输出"]) {
     const agent = new Agent(config(model))
     agent.cancel()
     const events: AgentEvent[] = []
-    const unsubscribe = agent.subscribe((event) => {
+    const subscription = agent.events$.subscribe((event) => {
       events.push(event)
       if (phase === "流式输出" && event.type === "message_update" && event.event.type === "text_delta") {
         agent.cancel()
@@ -226,7 +227,7 @@ for (const phase of ["等待响应", "流式输出"]) {
       assert.equal(requests.length, 1)
     } finally {
       release.resolve()
-      unsubscribe()
+      subscription.unsubscribe()
     }
     assert.deepEqual(await agent.prompt("第二问"), {
       finishReason: "completed",
@@ -276,7 +277,7 @@ test("Agent 错误结束后释放运行状态，允许修正配置再运行", as
     options: { apiKey: "test", maxTurns: 0 },
   })
   const events: AgentEvent[] = []
-  agent.subscribe((event) => {
+  agent.events$.subscribe((event) => {
     events.push(event)
   })
   const failed = await agent.prompt("无效运行")
@@ -314,7 +315,7 @@ test("多个配置 Builder 应用到最新配置，读取和事件快照均隔�
   }
   const agent = new Agent({ ...config(model), tools: [tool] })
   const snapshots: AgentConfig[] = []
-  agent.subscribe((event) => {
+  agent.events$.subscribe((event) => {
     if (event.type !== "config_update") {
       return
     }
@@ -363,14 +364,15 @@ test("运行期间更新配置和工具，从下一次 run 生效", async (t) =>
     index === 0 ? { calls: [{ name: "original", arguments: {} }] } : { text: "完成" },
   )
   const agent = new Agent({ ...config(model), tools: [tool] })
-  let changed = false
-  agent.subscribe(async (event) => {
-    if (event.type === "run_start" && !changed) {
-      changed = true
-      await agent.configure().setSystemPrompt("新提示词").setTools([]).setOptions({ thinkingLevel: "high" }).apply()
+  let change: Promise<void> | undefined
+  agent.events$.subscribe((event) => {
+    if (event.type === "run_start" && !change) {
+      change = agent.configure().setSystemPrompt("新提示词").setTools([]).setOptions({ thinkingLevel: "high" }).apply()
     }
   })
   await agent.prompt("第一问")
+  assert.ok(change)
+  await change
   await agent.prompt("第二问")
   assert.equal(executed, 1)
   assert.equal(requests.length, 3)
@@ -387,20 +389,26 @@ test("运行期间更新配置和工具，从下一次 run 生效", async (t) =>
   assert.equal(requests[2]?.reasoning_effort, "high")
 })
 
-test("订阅者失败不影响 Agent，取消订阅后不再接收事件", async (t) => {
+test("派生流错误由该订阅处理，其他订阅可继续接收并独立取消", async (t) => {
   const { model } = await createModelServer(t, () => ({ text: "完成" }))
   const agent = new Agent(config(model))
-  agent.subscribe(() => {
-    throw new Error("监听失败")
-  })
+  const errors: unknown[] = []
+  const failure = new Error("转换失败")
+  agent.events$
+    .pipe(map(() => {
+      throw failure
+    }))
+    .subscribe({ error: (error) => errors.push(error) })
   const received: AgentEvent[] = []
-  const unsubscribe = agent.subscribe((event) => {
+  const subscription = agent.events$.subscribe((event) => {
     received.push(event)
   })
   await agent.prompt("第一问")
+  assert.deepEqual(errors, [failure])
   assert.equal(received.at(-1)?.type, "run_end")
   const count = received.length
-  unsubscribe()
+  subscription.unsubscribe()
+  subscription.unsubscribe()
   await agent.prompt("第二问")
   assert.equal(received.length, count)
 })
