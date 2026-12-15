@@ -1,9 +1,62 @@
-import { createAgent, loadConfig } from "@nelvo/runtime"
+import { AgentRuntime, loadConfig } from "@nelvo/runtime"
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
+import { test, type TestContext } from "node:test"
+import { createTools } from "../src/tool.ts"
+
+test("AgentRuntime 从 run_start 发起销毁时等待 run_end，并拒绝新的调用", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-dispose-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const runtime = await AgentRuntime.create(root, root, {
+    model: { id: "test-model", provider: "openai" },
+  })
+  const events: string[] = []
+  let closing: Promise<void> | undefined
+  const unsubscribe = runtime.subscribe(async (event) => {
+    if (event.type === "run_start") {
+      closing = runtime.dispose()
+      void closing.then(() => events.push("disposed"))
+    }
+    if (event.type === "run_end") {
+      await Promise.resolve()
+      events.push("run_end")
+    }
+  })
+  const run = runtime.prompt("取消")
+  assert.ok(closing)
+  const again = runtime.dispose()
+  assert.throws(() => runtime.subscribe(() => {}), /disposed/i)
+  await assert.rejects(runtime.prompt("销毁中"), /disposed/i)
+  await Promise.all([closing, again])
+  assert.deepEqual(events, ["run_end", "disposed"])
+  assert.equal((await run).finishReason, "cancelled")
+  await assert.rejects(runtime.prompt("已销毁"), /disposed/i)
+  unsubscribe()
+  await runtime.dispose()
+})
+
+test("AgentRuntime 取消后可再次执行，取消订阅后不再收到事件", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-cancel-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const runtime = await AgentRuntime.create(root, root, {
+    model: { id: "test-model", provider: "openai" },
+  })
+  let starts = 0
+  const unsubscribe = runtime.subscribe((event) => {
+    if (event.type === "run_start") starts++
+  })
+  for (let i = 0; i < 2; i++) {
+    const run = runtime.prompt("取消")
+    runtime.cancel()
+    assert.equal((await run).finishReason, "cancelled")
+    unsubscribe()
+  }
+  assert.equal(starts, 1)
+  await runtime.dispose()
+  await assert.rejects(runtime.prompt("已销毁"), /disposed/i)
+})
 
 test("首次加载创建配置目录和模板，后续读取用户配置", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nelvo-config-"))
@@ -71,8 +124,8 @@ test("模型请求省略空思考档位，并原样发送合法档位", async (t
     await writeFile(file, model + setting)
     const config = await loadConfig(file)
     assert.equal(config.model.thinkingLevel, level?.trim() || undefined)
-    const agent = await createAgent(root, root, config)
-    await agent.prompt("测试思考档位")
+    const runtime = await AgentRuntime.create(root, root, config)
+    await runtime.prompt("测试思考档位")
 
     assert.equal(fetchMock.mock.callCount(), 1)
     const request = JSON.parse(String(fetchMock.mock.calls[0]!.arguments[1]?.body))
@@ -85,11 +138,7 @@ test("模型请求省略空思考档位，并原样发送合法档位", async (t
   }
 })
 
-test("createAgent 注入的 Host 可以拒绝写入，修改授权参数不影响模型历史", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "nelvo-permission-"))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  const args = { path: "example.txt", content: "原文" }
-  await writeFile(join(root, args.path), "未修改")
+function mockWriteCall(t: TestContext, args: { path: string; content: string }) {
   const requests: string[] = []
   t.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, init?: RequestInit) => {
     requests.push(String(init?.body))
@@ -114,8 +163,47 @@ test("createAgent 注入的 Host 可以拒绝写入，修改授权参数不影�
       headers: { "content-type": "text/event-stream" },
     })
   })
+  return requests
+}
+
+test("AgentRuntime 仅在工具结束事件中提供文件变更，旧内容不进入模型请求", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-file-event-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const args = { path: "example.txt", content: "新内容" }
+  const file = join(root, args.path)
+  await writeFile(file, "旧内容标记")
+  const requests = mockWriteCall(t, args)
+  const runtime = await AgentRuntime.create(root, root, {
+    model: { id: "custom-model", provider: "deepseek", apiKey: "test" },
+  })
+  t.after(() => runtime.dispose())
+  const results: unknown[] = []
+  runtime.subscribe((event) => {
+    if (event.type === "tool_execute_end") {
+      results.push({ data: event.data, inMessage: "data" in event.toolResult })
+    }
+  })
+  assert.equal((await runtime.prompt("写入")).finishReason, "completed")
+  assert.deepEqual(results, [{
+    data: {
+      type: "file",
+      changes: { addedLines: 1, removedLines: 1 },
+      diff: { path: file, oldText: "旧内容标记", newText: args.content },
+    },
+    inMessage: false,
+  }])
+  assert.equal(requests.length, 2)
+  assert.doesNotMatch(requests[1]!, /旧内容标记/)
+})
+
+test("AgentRuntime 注入的 Host 可以拒绝写入，修改授权参数不影响模型历史", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-permission-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const args = { path: "example.txt", content: "原文" }
+  await writeFile(join(root, args.path), "未修改")
+  const requests = mockWriteCall(t, args)
   const checked: string[] = []
-  const agent = await createAgent(
+  const runtime = await AgentRuntime.create(
     root,
     root,
     { model: { id: "custom-model", provider: "deepseek", apiKey: "test" } },
@@ -127,7 +215,25 @@ test("createAgent 注入的 Host 可以拒绝写入，修改授权参数不影�
       },
     },
   )
-  assert.equal((await agent.prompt("写入")).finishReason, "completed")
+  const events: string[] = []
+  const starts: unknown[] = []
+  const unsubscribe = runtime.subscribe((event) => {
+    events.push(event.type)
+    if (event.type === "tool_execute_start") {
+      starts.push({ id: event.toolCall.id, info: event.info, permissions: checked.length })
+    }
+  })
+  assert.equal((await runtime.prompt("写入")).finishReason, "completed")
+  unsubscribe()
+  assert.equal(events[0], "run_start")
+  assert.equal(events.at(-1), "run_end")
+  assert.deepEqual(starts, [
+    {
+      id: "call-1",
+      permissions: 0,
+      info: { kind: "edit", title: "Write example.txt", locations: [{ path: join(root, args.path) }] },
+    },
+  ])
   assert.deepEqual(checked, ["call-1"])
   assert.equal(await readFile(join(root, args.path), "utf8"), "未修改")
   assert.equal(requests.length, 2)
@@ -135,14 +241,64 @@ test("createAgent 注入的 Host 可以拒绝写入，修改授权参数不影�
   assert.deepEqual(JSON.parse(messages.at(-2).tool_calls[0].function.arguments), args)
 })
 
+test("文件工具在执行前提供操作分类、标题和绝对路径", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-describe-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const tools = createTools({ workDir: root, configDir: join(root, "config") })
+  const path = "src/example.ts"
+  const absolute = join(root, path)
+  for (const [name, kind, title, args] of [
+    ["read", "read", `Read ${path}`, { path }],
+    ["write", "edit", `Write ${path}`, { path, content: "new" }],
+    ["edit", "edit", `Edit ${absolute}`, { path: absolute, oldText: "old", newText: "new" }],
+  ] as const) {
+    const tool = tools.find((item) => item.name === name)
+    assert.ok(tool?.describe, name)
+    assert.equal(tool.kind, kind)
+    assert.deepEqual(tool.describe(args), { title, locations: [{ path: absolute }] })
+  }
+  await assert.rejects(readFile(absolute), { code: "ENOENT" })
+})
+
+test("write 区分新建与已有空文件，edit 返回完整文件变更", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-diff-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const tools = createTools({ workDir: root, configDir: root })
+  const write = tools.find((tool) => tool.name === "write")
+  const edit = tools.find((tool) => tool.name === "edit")
+  assert.ok(write && edit)
+  const context = { onUpdate: async () => {} }
+  const path = "nested/file.txt"
+  const file = join(root, path)
+  const created = await write.execute({ path, content: "" }, context)
+  assert.deepEqual(created.data, {
+    type: "file",
+    changes: { addedLines: 0, removedLines: 0 },
+    diff: { path: file, oldText: null, newText: "" },
+  })
+  const content = "标题\r\n原文\r\n"
+  const written = await write.execute({ path, content }, context)
+  assert.deepEqual(written.data, {
+    type: "file",
+    changes: { addedLines: 2, removedLines: 0 },
+    diff: { path: file, oldText: "", newText: content },
+  })
+  const edited = await edit.execute({ path, oldText: "原文", newText: "修改" }, context)
+  const updated = "标题\r\n修改\r\n"
+  assert.deepEqual(edited.data, {
+    type: "file",
+    changes: { addedLines: 1, removedLines: 1 },
+    diff: { path: file, oldText: content, newText: updated },
+  })
+  assert.equal(await readFile(file, "utf8"), updated)
+})
+
 test("取消 write 和 edit 时保留原文件，后续调用仍可写入", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nelvo-write-"))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const agent = await createAgent(root, join(root, "config"), {
-    model: { id: "test-model", provider: "openai" },
-  })
-  const write = agent.config.tools.find((tool) => tool.name === "write")
-  const edit = agent.config.tools.find((tool) => tool.name === "edit")
+  const tools = createTools({ workDir: root, configDir: join(root, "config") })
+  const write = tools.find((tool) => tool.name === "write")
+  const edit = tools.find((tool) => tool.name === "edit")
   assert.ok(write && edit)
   const context = { onUpdate: async () => {} }
   const cancelled = { ...context, signal: AbortSignal.abort() }
@@ -175,12 +331,24 @@ test("Runtime 装配内置工具，并将项目指令和已发现的 skills 提�
     writeFile(join(skillDir, "SKILL.md"), "---\nname: setup-test-skill\ndescription: 装配测试\n---\n测试技能正文"),
   ])
 
-  const agent = await createAgent(workDir, configDir, {
-    model: { id: "test-model", provider: "openai" },
+  const requests: string[] = []
+  t.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(String(init?.body))
+    const chunk = { id: "reply", choices: [{ index: 0, finish_reason: "stop", delta: { content: "OK" } }] }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    })
   })
-  const { systemPrompt, tools } = agent.config
+  const runtime = await AgentRuntime.create(workDir, configDir, {
+    model: { id: "custom-model", provider: "deepseek", apiKey: "test" },
+  })
+  await runtime.prompt("测试技能装配")
+  assert.equal(requests.length, 1)
+  const request = JSON.parse(requests[0]!)
+  assert.equal(request.messages[0].role, "system")
+  const systemPrompt = request.messages[0].content
   assert.deepEqual(
-    tools.map((tool) => tool.name).sort(),
+    request.tools.map((tool: { function: { name: string } }) => tool.function.name).sort(),
     ["edit", "read", "write"],
   )
   assert.match(systemPrompt, /项目测试指令/)
@@ -189,7 +357,7 @@ test("Runtime 装配内置工具，并将项目指令和已发现的 skills 提�
   const skillPath = join(skillDir, "SKILL.md")
   assert.ok(systemPrompt.includes(`<location>${skillPath}</location>`))
   assert.doesNotMatch(systemPrompt, /测试技能正文|load-skill/)
-  const read = tools.find((tool) => tool.name === "read")
+  const read = createTools({ workDir, configDir }).find((tool) => tool.name === "read")
   assert.ok(read)
   const context = { onUpdate: async () => {} }
   const cancelled = { ...context, signal: AbortSignal.abort() }

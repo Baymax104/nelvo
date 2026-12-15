@@ -32,7 +32,7 @@ export type LoopEvent =
   // tool
   | { type: "tool_execute_start"; toolCall: ToolCall }
   | { type: "tool_execute_update"; toolCall: ToolCall; progress: number }
-  | { type: "tool_execute_end"; toolCall: ToolCall; toolResult: ToolResult }
+  | { type: "tool_execute_end"; toolCall: ToolCall; toolResult: ToolResult; data?: unknown }
 
 export type LoopEventEmitter = EventListener<LoopEvent>
 

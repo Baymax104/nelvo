@@ -72,7 +72,7 @@ test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历
   )
 })
 
-test("Loop 在工具结果中保留元数据，按模型协议发送工具消息并隔离参数修改", async (t) => {
+test("Loop 仅在工具结束事件中保留附加数据，按模型协议发送工具消息并隔离参数修改", async (t) => {
   const { model, requests } = await createModelServer(t, (_, index) =>
     index === 0 ? { calls: [{ name: "lookup", arguments: { value: 42 } }] } : { text: "已查询" },
   )
@@ -112,11 +112,14 @@ test("Loop 在工具结果中保留元数据，按模型协议发送工具消息
   assert.equal(progress.progress, 0.5)
   const end = events.find((event) => event.type === "tool_execute_end")
   assert.ok(end?.type === "tool_execute_end")
-  assert.deepEqual(end.toolResult.data, { internal: true })
-  assert.equal("data" in end, false)
+  assert.deepEqual(end.data, { internal: true })
+  assert.equal("data" in end.toolResult, false)
   const toolMessage = events.find((event) => event.type === "message_end" && event.message.role === "tool")
   assert.ok(toolMessage?.type === "message_end")
   assert.deepEqual(toolMessage.message, end.toolResult)
+  const turn = events.find((event) => event.type === "turn_end")
+  assert.ok(turn?.type === "turn_end")
+  assert.deepEqual(turn.toolResults, [end.toolResult])
   assert.deepEqual(
     events.filter((event) => event.type.startsWith("tool_execute")).map((event) => event.type),
     ["tool_execute_start", "tool_execute_update", "tool_execute_end"],

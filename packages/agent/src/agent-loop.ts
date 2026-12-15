@@ -165,6 +165,7 @@ async function executeSingleTool(
   }
   await emit({ type: "tool_execute_start", toolCall })
   let toolResult: ToolResult
+  let data: unknown
   try {
     signal?.throwIfAborted()
     if (!tool) {
@@ -186,10 +187,12 @@ async function executeSingleTool(
       signal,
       onUpdate: async (progress) => await emit({ type: "tool_execute_update", toolCall, progress }),
     })
+    data = result.data
     toolResult = {
       toolCallId: toolCall.id,
       role: "tool" as const,
-      ...result,
+      content: result.content,
+      ...(result.isError !== undefined && { isError: result.isError }),
     }
   } catch (e) {
     const error = e instanceof Error ? e : new Error(String(e))
@@ -200,6 +203,6 @@ async function executeSingleTool(
       isError: true,
     }
   }
-  await emit({ type: "tool_execute_end", toolCall, toolResult })
+  await emit({ type: "tool_execute_end", toolCall, toolResult, ...(data !== undefined && { data }) })
   return toolResult
 }

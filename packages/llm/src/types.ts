@@ -23,7 +23,6 @@ export type ToolResult = {
   toolCallId: string
   role: "tool"
   content: string
-  data?: unknown
   isError?: boolean
 }
 

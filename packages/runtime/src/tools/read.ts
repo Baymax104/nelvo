@@ -15,10 +15,19 @@ const ReadParameters = Type.Object(
 
 defineTool<typeof ReadParameters>((context) => ({
   name: "read",
+  kind: "read",
   description:
     "Read the entire contents of a UTF-8 text file. Relative paths are resolved from the runtime working directory.",
   parameters: ReadParameters,
   executeMode: "parallel",
+
+  describe({ path }) {
+    return {
+      title: `Read ${path}`,
+      locations: [{ path: resolve(context.workDir, path) }],
+    }
+  },
+
   async execute({ path }, { signal }) {
     const filePath = resolve(context.workDir, path)
     const content = await readTextFile(filePath, signal)

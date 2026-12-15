@@ -2,12 +2,12 @@ import { Type } from "@sinclair/typebox"
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
 import {
-  stream,
-  type AssistantMessage,
-  type Context,
-  type Model,
-  type StreamEvent,
-  type ThinkingLevel,
+    stream,
+    type AssistantMessage,
+    type Context,
+    type Model,
+    type StreamEvent,
+    type ThinkingLevel,
 } from "../src/index.ts"
 
 const model: Model = {
@@ -256,12 +256,7 @@ test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项�
     messages: [
       ...query.messages,
       done.message,
-      {
-        role: "tool",
-        toolCallId: "call_1",
-        content: "结果一",
-        data: { display: "仅本地" },
-      },
+      { role: "tool", toolCallId: "call_1", content: "结果一" },
       { role: "tool", toolCallId: "call_2", content: "结果二" },
     ],
   })
