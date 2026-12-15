@@ -12,9 +12,7 @@ export type Skill = {
   readonly path: string
 }
 
-export type ToolFactoryContext = RuntimeContext & {
-  readonly skills: readonly Skill[]
-}
+export type ToolFactoryContext = RuntimeContext
 
 export const ConfigSchema = Type.Object(
   {

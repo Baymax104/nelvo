@@ -25,7 +25,7 @@ export async function createAgent(
   }
   const skills = await loadSkills(workDir, configDir)
   const context: RuntimeContext = { workDir, configDir }
-  const tools = createTools({ ...context, skills })
+  const tools = createTools(context)
   const systemPrompt = await buildSystemPrompt(context, tools, skills)
   const agentConfig: AgentConfig = { systemPrompt, model, tools, options }
   return new Agent(agentConfig, [], host)
@@ -34,3 +34,4 @@ export async function createAgent(
 export { loadConfig } from "./config.ts"
 export type { Config } from "./types.ts"
 export { ensureDirectory, requireDirectory, resolvePath } from "./utils/file.ts"
+

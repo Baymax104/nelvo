@@ -180,21 +180,23 @@ test("Runtime 装配内置工具，并将项目指令和已发现的 skills 提�
   })
   const { systemPrompt, tools } = agent.config
   assert.deepEqual(
-    tools.map((tool) => tool.name),
-    ["read", "write", "edit", "load-skill"],
+    tools.map((tool) => tool.name).sort(),
+    ["edit", "read", "write"],
   )
   assert.match(systemPrompt, /项目测试指令/)
   assert.match(systemPrompt, /<name>setup-test-skill<\/name>/)
 
+  const skillPath = join(skillDir, "SKILL.md")
+  assert.ok(systemPrompt.includes(`<location>${skillPath}</location>`))
+  assert.doesNotMatch(systemPrompt, /测试技能正文|load-skill/)
   const read = tools.find((tool) => tool.name === "read")
-  const loadSkill = tools.find((tool) => tool.name === "load-skill")
-  assert.ok(read && loadSkill)
+  assert.ok(read)
   const context = { onUpdate: async () => {} }
   const cancelled = { ...context, signal: AbortSignal.abort() }
   await assert.rejects(read.execute({ path: "fixture.txt" }, cancelled), {
     name: "AbortError",
   })
-  await assert.rejects(loadSkill.execute({ name: "setup-test-skill" }, cancelled), { name: "AbortError" })
+  await assert.rejects(read.execute({ path: skillPath }, cancelled), { name: "AbortError" })
   assert.equal((await read.execute({ path: "fixture.txt" }, context)).content, "工作目录中的测试内容")
-  assert.match((await loadSkill.execute({ name: "setup-test-skill" }, context)).content, /测试技能正文/)
+  assert.equal((await read.execute({ path: skillPath }, context)).content, await readFile(skillPath, "utf8"))
 })

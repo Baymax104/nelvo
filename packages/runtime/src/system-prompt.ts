@@ -1,8 +1,8 @@
+import type { AgentTool } from "@nelvo/agent"
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
 import type { RuntimeContext, Skill } from "./types.ts"
 import { readOptionalTextFile } from "./utils/file.ts"
-import type { AgentTool } from "@nelvo/agent"
 
 function escapeXml(text: string): string {
   return text
@@ -62,11 +62,11 @@ export async function buildSystemPrompt(
     sections.push(`<project_context>\n${context.join("\n\n")}\n</project_context>`)
   }
 
-  if (skills.length && tools.some((tool) => tool.name === "load-skill")) {
+  if (skills.length && tools.some((tool) => tool.name === "read")) {
     sections.push(
       [
         "<skills>",
-        "Choose skills by their descriptions. Before applying a skill, call load-skill with its name to load the complete SKILL.md.",
+        "Choose skills by their descriptions. Before applying a skill, use the read tool to read the complete SKILL.md at its listed location.",
         "Resolve a skill's relative file paths against the directory containing its SKILL.md.",
         "<available_skills>",
         ...skills.map((skill) =>
