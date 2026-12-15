@@ -1,26 +1,33 @@
 import type { Message } from "@nelvo/llm";
+import { randomUUID } from "node:crypto";
+import { AgentConfigBuilder } from "./agent-config.ts";
+import { runAgentLoop } from "./agent-loop.ts";
 import type {
   AgentConfig,
   AgentEvent,
+  AgentHost,
   CurrentRun,
   LoopContext,
   LoopEvent,
   RunResult,
 } from "./types.ts";
 import { EventBus, type EventListener } from "./utils/event-bus.ts";
-import { randomUUID } from "node:crypto";
-import { runAgentLoop } from "./agent-loop.ts";
-import { AgentConfigBuilder } from "./agent-config.ts";
 
 export class Agent {
   private readonly messages: Message[];
+  private readonly host: AgentHost;
   private eventBus = new EventBus<AgentEvent>();
   private _config: AgentConfig;
   private currentRun?: CurrentRun;
 
-  constructor(config: AgentConfig, initialMessages: Message[] = []) {
+  constructor(
+    config: AgentConfig,
+    initialMessages: Message[] = [],
+    host: AgentHost = {}
+  ) {
     this._config = config;
     this.messages = initialMessages;
+    this.host = { ...host }
   }
 
   async prompt(prompt: string): Promise<RunResult> {
@@ -34,6 +41,7 @@ export class Agent {
       systemPrompt: this._config.systemPrompt,
       messages: [...this.messages],
       tools: [...this._config.tools],
+      host: this.host
     };
     const userMessage = {
       role: "user" as const,

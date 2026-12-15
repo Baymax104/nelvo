@@ -1,7 +1,7 @@
+import type { HumanMessage, ToolResult } from "@nelvo/llm";
+import { Type } from "@sinclair/typebox";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Type } from "@sinclair/typebox";
-import type { HumanMessage, ToolResult } from "@nelvo/llm";
 import { runAgentLoop } from "../src/agent-loop.ts";
 import type { AgentTool, LoopContext, LoopEvent } from "../src/types.ts";
 import { createModelServer, deferred } from "../test-support/model-server.ts";
@@ -143,7 +143,80 @@ test("Loop 在工具结果中保留元数据，按模型协议发送工具消息
   );
 });
 
+for (const decision of [
+  "allow",
+  "reject",
+  "异常",
+  "无效返回值",
+  "授权期间取消",
+] as const) {
+  test(`工具权限检查：${decision}`, { timeout: 5000 }, async (t) => {
+    const controller = new AbortController();
+    const { model, requests } = await createModelServer(t, (_, index) =>
+      index === 0
+        ? { calls: [{ name: "lookup", arguments: { value: 42 } }] }
+        : { text: "结束" },
+    );
+    let executed = 0;
+    const tool = createTool("lookup", {
+      execute: async () => {
+        executed++;
+        return { content: "已执行" };
+      },
+    });
+    const events: LoopEvent[] = [];
+    const entered = deferred();
+    const release = deferred();
+    let received: AbortSignal | undefined;
+    const running = runAgentLoop(
+      user,
+      model,
+      {
+        systemPrompt: "",
+        messages: [],
+        tools: [tool],
+        host: {
+          requestPermission: async (_, signal) => {
+            received = signal;
+            if (decision === "异常") throw new Error("授权失败");
+            // 模拟无类型约束的宿主遗漏返回值。
+            if (decision === "无效返回值") return undefined as never;
+            if (decision === "授权期间取消") {
+              entered.resolve();
+              await release.promise;
+              return "allow";
+            }
+            return decision;
+          },
+        },
+      },
+      (e) => {
+        events.push(e);
+      },
+      { apiKey: "test" },
+      controller.signal,
+    );
+    const cancelled = decision === "授权期间取消";
+    if (cancelled) {
+      await entered.promise;
+      controller.abort();
+      release.resolve();
+    }
+    const result = await running;
+    assert.equal(received, controller.signal);
+    assert.equal(executed, decision === "allow" ? 1 : 0);
+    assert.equal(result.finishReason, cancelled ? "cancelled" : "completed");
+    assert.equal(requests.length, cancelled ? 1 : 2);
+    const outputs = results(events);
+    assert.equal(outputs.length, 1);
+    assert.equal(!!outputs[0]!.isError, decision !== "allow");
+    if (decision === "reject")
+      assert.match(requests[1]!.messages.at(-1)!.content, /Permission denied/);
+  });
+}
+
 test("未知工具、参数校验失败和执行异常均返回错误结果，其他工具继续执行", async (t) => {
+  const checked: string[] = [];
   let invalidExecuted = false;
   const tools = [
     createTool("invalid", {
@@ -179,7 +252,17 @@ test("未知工具、参数校验失败和执行异常均返回错误结果，�
   const result = await runAgentLoop(
     user,
     model,
-    { systemPrompt: "", messages: [], tools },
+    {
+      systemPrompt: "",
+      messages: [],
+      tools,
+      host: {
+        requestPermission: async (call) => {
+          checked.push(call.name);
+          return "allow";
+        },
+      },
+    },
     (event) => {
       events.push(event);
     },
@@ -187,6 +270,7 @@ test("未知工具、参数校验失败和执行异常均返回错误结果，�
   );
   assert.equal(result.finishReason, "completed");
   assert.equal(invalidExecuted, false);
+  assert.deepEqual(checked.sort(), ["ok", "reported", "throws"]);
   const outputs = results(events);
   assert.equal(outputs.length, 5);
   assert.match(outputs[0]!.content, /No such tool missing/);

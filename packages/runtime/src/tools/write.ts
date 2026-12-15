@@ -1,11 +1,12 @@
 import { Type } from "@sinclair/typebox";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { defineTool } from "../tool.ts";
 import {
-  countFileLineChanges,
-  type FileLineChanges,
+    countFileLineChanges,
+    type FileLineChanges,
 } from "../utils/file-changes.ts";
+import { readTextFile } from "../utils/file.ts";
 
 const WriteParameters = Type.Object(
   {
@@ -23,12 +24,14 @@ const WriteParameters = Type.Object(
 
 async function readPreviousContent(
   filePath: string,
+  signal?: AbortSignal
 ): Promise<string | undefined> {
   try {
     if ((await stat(filePath)).isFile()) {
-      return await readFile(filePath, "utf8");
+      return await readTextFile(filePath, signal);
     }
   } catch (error) {
+    signal?.throwIfAborted()
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return "";
     }
@@ -43,14 +46,18 @@ defineTool<typeof WriteParameters, FileLineChanges>(
       "Write UTF-8 text to a file, replacing its entire contents if it exists. Create missing parent directories. Relative paths are resolved from the runtime working directory.",
     parameters: WriteParameters,
     executeMode: "sequential",
-    async execute({ path, content }) {
+    async execute({ path, content }, {signal}) {
       const filePath = resolve(context.workDir, path);
+
+      signal?.throwIfAborted()
       await mkdir(dirname(filePath), { recursive: true });
-      const previous = await readPreviousContent(filePath);
+      const previous = await readPreviousContent(filePath, signal);
       const data =
         previous === undefined
           ? undefined
           : countFileLineChanges(previous, content);
+
+      signal?.throwIfAborted()
       await writeFile(filePath, content, "utf8");
       return {
         content: `Wrote ${Buffer.byteLength(content, "utf8")} bytes to ${filePath}.`,

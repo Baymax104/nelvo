@@ -1,11 +1,12 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { Type } from "@sinclair/typebox";
-import {
-  countFileLineChanges,
-  type FileLineChanges,
-} from "../utils/file-changes.ts";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { defineTool } from "../tool.ts";
+import {
+    countFileLineChanges,
+    type FileLineChanges,
+} from "../utils/file-changes.ts";
+import { readTextFile } from "../utils/file.ts";
 
 const EditParameters = Type.Object(
   {
@@ -32,12 +33,12 @@ defineTool<typeof EditParameters, FileLineChanges>((context) => ({
     "Replace exactly one occurrence of oldText with newText in an existing UTF-8 file. Matching is literal and includes whitespace and line endings. Fail without changing the file if oldText is empty, missing, or matches more than once. Use an empty newText to delete text. Relative paths are resolved from the runtime working directory.",
   parameters: EditParameters,
   executeMode: "sequential",
-  async execute({ path, oldText, newText }) {
+  async execute({ path, oldText, newText }, {signal}) {
     if (!oldText) {
       throw new Error("oldText must not be empty.");
     }
     const filePath = resolve(context.workDir, path);
-    const content = await readFile(filePath, "utf8");
+    const content = await readTextFile(filePath, signal);
     const start = content.indexOf(oldText);
     if (start === -1) {
       throw new Error("oldText was not found in the file.");
@@ -50,6 +51,8 @@ defineTool<typeof EditParameters, FileLineChanges>((context) => ({
     const updated =
       content.slice(0, start) + newText + content.slice(start + oldText.length);
     const data = countFileLineChanges(content, updated);
+
+    signal?.throwIfAborted()
     await writeFile(filePath, updated, "utf8");
     return { content: `Edited ${filePath}.`, data };
   },

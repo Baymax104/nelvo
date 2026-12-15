@@ -21,12 +21,12 @@ defineTool<typeof LoadSkillParameters>((context: { skills: Skill[] }) => ({
     "Load a skill by its exact name from the available skills. Return its complete SKILL.md and base directory. Follow the loaded instructions and resolve relative paths from that directory.",
   parameters: LoadSkillParameters,
   executeMode: "parallel",
-  async execute({ name }) {
+  async execute({ name }, {signal}) {
     const skill = context.skills.find((skill) => skill.name === name);
     if (!skill) {
       throw new Error(`Unknown skill "${name}".`);
     }
-    const content = await readTextFile(skill.path);
+    const content = await readTextFile(skill.path, signal);
     return {
       content: `Skill: ${skill.name}\nLocation: ${skill.path}\nBase directory: ${dirname(skill.path)}\n\n${content}`,
     };

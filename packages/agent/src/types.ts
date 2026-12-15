@@ -5,13 +5,12 @@ import type {
   Model,
   StreamConfig,
   StreamEvent,
-  StreamOptions,
   ToolCall,
   ToolDefinition,
-  ToolResult,
+  ToolResult
 } from "@nelvo/llm";
-import type { EventListener } from "./utils/event-bus.ts";
 import type { Static, TSchema } from "@sinclair/typebox";
+import type { EventListener } from "./utils/event-bus.ts";
 
 export type MessageUpdateEvent = Extract<
   StreamEvent,
@@ -58,6 +57,7 @@ export type AgentTool<
 export type ToolExecution = {
   tool: AgentTool<any> | undefined;
   toolCall: ToolCall;
+  requestPermission?: ToolPermissionHandler
 };
 
 export type ToolExecuteContext = {
@@ -73,6 +73,7 @@ export type ToolExecuteResult<T> = {
 
 export type LoopContext = Omit<Context, "tools"> & {
   tools: AgentTool<any>[];
+  host?: AgentHost
 };
 
 export type TurnResult = {
@@ -109,3 +110,14 @@ export type CurrentRun = {
 export type ToolFactory<Parameter extends TSchema = TSchema, Data = unknown> = (
   context: any,
 ) => AgentTool<Parameter, Data>;
+
+export type ToolPermission = "allow" | "reject"
+
+export type ToolPermissionHandler = (
+  toolCall: ToolCall,
+  signal?: AbortSignal
+) => Promise<ToolPermission>
+
+export type AgentHost = {
+  requestPermission?: ToolPermissionHandler
+}

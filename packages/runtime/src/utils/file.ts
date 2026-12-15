@@ -1,17 +1,17 @@
+import type { Static, TSchema } from "@sinclair/typebox";
+import { AssertError, Value } from "@sinclair/typebox/value";
 import { randomUUID } from "node:crypto";
 import {
-  mkdir,
-  open,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  stat,
+    mkdir,
+    open,
+    readFile,
+    readdir,
+    rename,
+    rm,
+    stat,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { Static, TSchema } from "@sinclair/typebox";
-import { AssertError, Value } from "@sinclair/typebox/value";
 import { parse } from "smol-toml";
 
 function isMissing(error: unknown): boolean {
@@ -73,8 +73,8 @@ export async function ensureDirectory(path: string): Promise<void> {
 }
 
 /** 读取 UTF-8 文本，保留空文件、BOM 和原始换行。 */
-export async function readTextFile(path: string): Promise<string> {
-  return readFile(resolvePath(path), "utf8");
+export async function readTextFile(path: string, signal?: AbortSignal): Promise<string> {
+  return readFile(resolvePath(path), {encoding: "utf-8", signal});
 }
 
 /** 解析 TOML 并按 schema 严格校验，返回推导后的类型，保留原始异常作为 cause。 */

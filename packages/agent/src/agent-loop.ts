@@ -1,19 +1,20 @@
 import {
   type AssistantMessage,
+  type Context,
   type HumanMessage,
   type Model,
   stream,
   type ToolResult,
 } from "@nelvo/llm";
+import { Value } from "@sinclair/typebox/value";
 import type {
+  AgentOptions,
   LoopContext,
   LoopEventEmitter,
-  AgentOptions,
   RunResult,
   ToolExecution,
   TurnResult,
 } from "./types.ts";
-import { Value } from "@sinclair/typebox/value";
 
 export async function runAgentLoop(
   userMessage: HumanMessage,
@@ -91,8 +92,14 @@ async function runAgentTurn(
   await emit({ type: "turn_start" });
   let assistantMessage: AssistantMessage | undefined = undefined;
 
+  const modelContext: Context = {
+    systemPrompt: context.systemPrompt,
+    messages: context.messages,
+    tools: context.tools
+  }
+
   // collect stream event
-  for await (const event of stream(model, context, { ...options, signal })) {
+  for await (const event of stream(model, modelContext, { ...options, signal })) {
     signal?.throwIfAborted();
     switch (event.type) {
       case "error":
@@ -123,9 +130,13 @@ async function runAgentTurn(
 
   // execute tool
   const toolMap = new Map(context.tools.map((it) => [it.name, it]));
-  const executions = assistantMessage.content
+  const executions: ToolExecution[] = assistantMessage.content
     .filter((it) => it.type === "toolCall")
-    .map((it) => ({ tool: toolMap.get(it.name), toolCall: it }));
+    .map((it) => ({
+      tool: toolMap.get(it.name),
+      toolCall: it,
+      requestPermission: context.host?.requestPermission
+    }));
   const toolResults = await executeAgentTools(executions, emit, signal);
 
   for (const message of toolResults) {
@@ -164,7 +175,7 @@ async function executeSingleTool(
   emit: LoopEventEmitter,
   signal?: AbortSignal,
 ): Promise<ToolResult> {
-  const { tool, toolCall } = execution;
+  const { tool, toolCall, requestPermission } = execution;
   if (signal?.aborted) {
     return {
       toolCallId: toolCall.id,
@@ -180,8 +191,18 @@ async function executeSingleTool(
     if (!tool) {
       throw new Error(`No such tool ${toolCall.name} was found.`);
     }
+    // validate arguments
     const args: unknown = structuredClone(toolCall.arguments);
     Value.Assert(tool.parameters, args);
+
+    // request permission
+    if (requestPermission) {
+      const permission = await requestPermission(structuredClone(toolCall), signal)
+      signal?.throwIfAborted()
+      if (permission !== "allow") {
+        throw new Error(`Permission denied for tool ${toolCall.name}.`);
+      }
+    }
     const result = await tool.execute(args, {
       signal,
       onUpdate: async (progress) =>
