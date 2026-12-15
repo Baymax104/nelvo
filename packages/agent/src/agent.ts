@@ -1,16 +1,18 @@
 import type { Message } from "@nelvo/llm"
 import { randomUUID } from "node:crypto"
+import { ignoreElements, lastValueFrom, Subject } from "rxjs"
 import { AgentConfigBuilder } from "./agent-config.ts"
 import { runAgentLoop } from "./agent-loop.ts"
 import type { AgentConfig, AgentEvent, AgentHost, CurrentRun, LoopContext, LoopEvent, RunResult } from "./types.ts"
-import { EventBus, type EventListener } from "./utils/event-bus.ts"
 
 export class Agent {
   private readonly messages: Message[]
   private readonly host: AgentHost
-  private eventBus = new EventBus<AgentEvent>()
+  private readonly eventSubject = new Subject<AgentEvent>()
+  readonly events$ = this.eventSubject.asObservable()
   private _config: AgentConfig
   private currentRun?: CurrentRun
+  private disposal?: Promise<void>
 
   constructor(config: AgentConfig, initialMessages: Message[] = [], host: AgentHost = {}) {
     this._config = config
@@ -19,6 +21,9 @@ export class Agent {
   }
 
   async prompt(prompt: string): Promise<RunResult> {
+    if (this.disposal) {
+      throw new Error("Agent is disposed.")
+    }
     if (this.currentRun !== undefined) {
       throw new Error("Agent is already running.")
     }
@@ -47,18 +52,17 @@ export class Agent {
       )
     } finally {
       this.clearCurrentRun()
+      if (this.disposal) {
+        this.eventSubject.complete()
+      }
     }
   }
 
-  private async handleLoopEvent(event: LoopEvent, runId: string): Promise<void> {
-    switch (event.type) {
-      case "message_end":
-        this.messages.push(event.message)
-        break
-      default:
-        break
+  private handleLoopEvent(event: LoopEvent, runId: string) {
+    if (event.type === "message_end") {
+      this.messages.push(event.message)
     }
-    await this.eventBus.emit({ ...event, runId })
+    this.eventSubject.next({ ...event, runId })
   }
 
   private initCurrentRun() {
@@ -81,18 +85,17 @@ export class Agent {
     }
   }
 
-  subscribe(listener: EventListener<AgentEvent>) {
-    return this.eventBus.subscribe(listener)
-  }
-
   configure(): AgentConfigBuilder {
-    return new AgentConfigBuilder(async (updates) => {
+    return new AgentConfigBuilder((updates) => {
+      if (this.disposal) {
+        throw new Error("Agent is disposed.")
+      }
       this._config = {
         ...this._config,
         ...updates,
         options: { ...this._config.options, ...updates.options },
       }
-      await this.eventBus.emit({
+      this.eventSubject.next({
         type: "config_update",
         config: this.config,
       })
@@ -101,5 +104,18 @@ export class Agent {
 
   cancel() {
     this.currentRun?.abortController.abort()
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposal) {
+      return this.disposal
+    }
+    this.disposal = lastValueFrom(this.events$.pipe(ignoreElements()), { defaultValue: undefined })
+    if (this.currentRun) {
+      this.cancel()
+    } else {
+      this.eventSubject.complete()
+    }
+    return this.disposal
   }
 }

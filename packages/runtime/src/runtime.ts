@@ -1,11 +1,10 @@
 import {
-    Agent,
-    type AgentConfig,
-    type AgentEvent,
-    type AgentHost,
-    type AgentOptions,
-    type EventListener,
-    type RunResult,
+  Agent,
+  type AgentConfig,
+  type AgentEvent,
+  type AgentHost,
+  type AgentOptions,
+  type RunResult,
 } from "@nelvo/agent"
 import { Value } from "@sinclair/typebox/value"
 import { getModel } from "./models.ts"
@@ -14,24 +13,27 @@ import { buildSystemPrompt } from "./system-prompt.ts"
 import { createTools } from "./tool.ts"
 import "./tools/index.ts"
 import {
-    RuntimeToolDataSchema,
-    type Config,
-    type RuntimeContext,
-    type RuntimeEvent,
-    type RuntimeTool,
-    type RuntimeToolInfo,
+  RuntimeToolDataSchema,
+  type Config,
+  type RuntimeContext,
+  type RuntimeEvent,
+  type RuntimeTool,
+  type RuntimeToolInfo,
 } from "./types.ts"
+import { map, type Observable, share } from "rxjs"
 
 export class AgentRuntime {
   private readonly agent: Agent
   private readonly tools: readonly RuntimeTool[]
-  private currentRun?: Promise<RunResult>
-  private disposal?: Promise<void>
-  private readonly subscriptions = new Set<() => void>()
+  readonly events$: Observable<RuntimeEvent>
 
   private constructor(agent: Agent, tools: readonly RuntimeTool[]) {
     this.agent = agent
     this.tools = tools
+    this.events$ = agent.events$.pipe(
+      map(event => this.toRuntimeEvent(event)),
+      share()
+    )
   }
 
   static async create(workDir: string, configDir: string, config: Config, host?: AgentHost): Promise<AgentRuntime> {
@@ -54,58 +56,16 @@ export class AgentRuntime {
     return new AgentRuntime(new Agent(agentConfig, [], host), tools)
   }
 
-  async prompt(prompt: string): Promise<RunResult> {
-    if (this.disposal) {
-      throw new Error("Runtime is disposed.")
-    }
-
-    if (this.currentRun) {
-      throw new Error("Agent is already running.")
-    }
-
-    this.currentRun = this.agent.prompt(prompt)
-
-    try {
-      return await this.currentRun
-    } finally {
-      this.currentRun = undefined
-    }
+  prompt(prompt: string): Promise<RunResult> {
+    return this.agent.prompt(prompt)
   }
 
   cancel(): void {
     this.agent.cancel()
   }
 
-  subscribe(listener: EventListener<RuntimeEvent>): () => void {
-    if (this.disposal) {
-      throw new Error("Runtime is disposed.")
-    }
-    const unsubscribe = this.agent.subscribe((event) => listener(this.toRuntimeEvent(event)))
-    this.subscriptions.add(unsubscribe)
-
-    return () => {
-      if (this.subscriptions.delete(unsubscribe)) {
-        unsubscribe()
-      }
-    }
-  }
-
   dispose(): Promise<void> {
-    if (this.disposal) {
-      return this.disposal
-    }
-    this.disposal = Promise.resolve().then(async () => {
-      try {
-        await this.currentRun
-      } finally {
-        for (const unsubscribe of this.subscriptions) {
-          unsubscribe()
-        }
-        this.subscriptions.clear()
-      }
-    })
-    this.cancel()
-    return this.disposal
+    return this.agent.dispose()
   }
 
   private toRuntimeEvent(event: AgentEvent): RuntimeEvent {

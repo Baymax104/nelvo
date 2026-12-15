@@ -10,7 +10,6 @@ import type {
   ToolResult,
 } from "@nelvo/llm"
 import type { Static, TSchema } from "@sinclair/typebox"
-import type { EventListener } from "./utils/event-bus.ts"
 
 export type MessageUpdateEvent = Extract<StreamEvent, { type: `text_${string}` | `toolcall_${string}` }>
 
@@ -34,7 +33,7 @@ export type LoopEvent =
   | { type: "tool_execute_update"; toolCall: ToolCall; progress: number }
   | { type: "tool_execute_end"; toolCall: ToolCall; toolResult: ToolResult; data?: unknown }
 
-export type LoopEventEmitter = EventListener<LoopEvent>
+export type LoopEventEmitter = (event: LoopEvent) => void | Promise<void>
 
 export type AgentTool<Parameter extends TSchema = TSchema, Data = unknown> = ToolDefinition<Parameter> & {
   executeMode: "sequential" | "parallel"

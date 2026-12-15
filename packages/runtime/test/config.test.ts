@@ -14,26 +14,28 @@ test("AgentRuntime 从 run_start 发起销毁时等待 run_end，并拒绝新的
   })
   const events: string[] = []
   let closing: Promise<void> | undefined
-  const unsubscribe = runtime.subscribe(async (event) => {
-    if (event.type === "run_start") {
-      closing = runtime.dispose()
-      void closing.then(() => events.push("disposed"))
-    }
-    if (event.type === "run_end") {
-      await Promise.resolve()
-      events.push("run_end")
-    }
+  const subscription = runtime.events$.subscribe({
+    next(event) {
+      if (event.type === "run_start") {
+        closing = runtime.dispose()
+        void closing.then(() => events.push("disposed"))
+      }
+      if (event.type === "run_end") events.push("run_end")
+    },
+    complete() {
+      events.push("complete")
+    },
   })
   const run = runtime.prompt("取消")
   assert.ok(closing)
   const again = runtime.dispose()
-  assert.throws(() => runtime.subscribe(() => {}), /disposed/i)
   await assert.rejects(runtime.prompt("销毁中"), /disposed/i)
   await Promise.all([closing, again])
-  assert.deepEqual(events, ["run_end", "disposed"])
+  assert.deepEqual(events, ["run_end", "complete", "disposed"])
+  assert.ok(subscription.closed)
+  assert.ok(runtime.events$.subscribe().closed)
   assert.equal((await run).finishReason, "cancelled")
   await assert.rejects(runtime.prompt("已销毁"), /disposed/i)
-  unsubscribe()
   await runtime.dispose()
 })
 
@@ -44,14 +46,14 @@ test("AgentRuntime 取消后可再次执行，取消订阅后不再收到事件"
     model: { id: "test-model", provider: "openai" },
   })
   let starts = 0
-  const unsubscribe = runtime.subscribe((event) => {
+  const subscription = runtime.events$.subscribe((event) => {
     if (event.type === "run_start") starts++
   })
   for (let i = 0; i < 2; i++) {
     const run = runtime.prompt("取消")
     runtime.cancel()
     assert.equal((await run).finishReason, "cancelled")
-    unsubscribe()
+    subscription.unsubscribe()
   }
   assert.equal(starts, 1)
   await runtime.dispose()
@@ -178,7 +180,7 @@ test("AgentRuntime 仅在工具结束事件中提供文件变更，旧内容不�
   })
   t.after(() => runtime.dispose())
   const results: unknown[] = []
-  runtime.subscribe((event) => {
+  runtime.events$.subscribe((event) => {
     if (event.type === "tool_execute_end") {
       results.push({ data: event.data, inMessage: "data" in event.toolResult })
     }
@@ -217,14 +219,22 @@ test("AgentRuntime 注入的 Host 可以拒绝写入，修改授权参数不影�
   )
   const events: string[] = []
   const starts: unknown[] = []
-  const unsubscribe = runtime.subscribe((event) => {
+  const shared: unknown[] = []
+  const other = runtime.events$.subscribe((event) => {
+    if (event.type === "tool_execute_start") shared.push(event)
+  })
+  const subscription = runtime.events$.subscribe((event) => {
     events.push(event.type)
     if (event.type === "tool_execute_start") {
+      shared.push(event)
       starts.push({ id: event.toolCall.id, info: event.info, permissions: checked.length })
     }
   })
   assert.equal((await runtime.prompt("写入")).finishReason, "completed")
-  unsubscribe()
+  subscription.unsubscribe()
+  other.unsubscribe()
+  assert.equal(shared.length, 2)
+  assert.strictEqual(shared[0], shared[1])
   assert.equal(events[0], "run_start")
   assert.equal(events.at(-1), "run_end")
   assert.deepEqual(starts, [

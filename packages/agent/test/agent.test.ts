@@ -16,6 +16,41 @@ function config(model: AgentConfig["model"]): AgentConfig {
   }
 }
 
+test("空闲 Agent 销毁后关闭事件流，拒绝新执行和未提交的配置", async (t) => {
+  const { model } = await createModelServer(t, () => ({ text: "未使用" }))
+  const agent = new Agent(config(model))
+  const builder = agent.configure().setSystemPrompt("过期配置")
+  const subscription = agent.events$.subscribe()
+  await agent.dispose()
+  assert.ok(subscription.closed)
+  assert.ok(agent.events$.subscribe().closed)
+  await assert.rejects(agent.prompt("继续"), /disposed/i)
+  await assert.rejects(builder.apply(), /disposed/i)
+  assert.equal(agent.config.systemPrompt, "初始提示词")
+})
+
+test("从 run_start 销毁 Agent 时先发送取消结果，再完成事件流", async (t) => {
+  const { model, requests } = await createModelServer(t, () => ({ text: "未使用" }))
+  const agent = new Agent(config(model))
+  const order: string[] = []
+  let closing: Promise<void> | undefined
+  agent.events$.subscribe({
+    next(event) {
+      if (event.type === "run_start") closing = agent.dispose().then(() => { order.push("disposed") })
+      if (event.type === "run_end") order.push(event.finishReason)
+    },
+    complete() {
+      order.push("complete")
+    },
+  })
+  const run = agent.prompt("取消")
+  assert.ok(closing)
+  await Promise.all([closing, agent.dispose()])
+  assert.deepEqual(order, ["cancelled", "complete", "disposed"])
+  assert.equal((await run).finishReason, "cancelled")
+  assert.equal(requests.length, 0)
+})
+
 test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID", async (t) => {
   const { model, requests } = await createModelServer(t, (_, index) => ({
     text: `答复${index}`,
