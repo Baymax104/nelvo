@@ -9,6 +9,7 @@ const stream = acp.ndJsonStream(output, input)
 
 const agent = new AcpAgent()
 
-acp.agent({name: "nelvo"})
+acp
+  .agent({ name: "nelvo" })
   .onRequest("initialize", async (context) => agent.initialize(context.params))
   .connect(stream)

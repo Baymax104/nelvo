@@ -10,10 +10,10 @@ export class AcpAgent {
       protocolVersion: acp.PROTOCOL_VERSION,
       agentInfo: {
         name: "nelvo",
-        version: pkg.version
+        version: pkg.version,
       },
       agentCapabilities: {},
-      authMethods: []
+      authMethods: [],
     }
   }
 }

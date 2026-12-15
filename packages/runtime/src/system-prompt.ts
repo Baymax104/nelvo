@@ -1,8 +1,8 @@
-import { realpath } from "node:fs/promises";
-import { join } from "node:path";
-import type { RuntimeContext, Skill } from "./types.ts";
-import { readOptionalTextFile } from "./utils/file.ts";
-import type { AgentTool } from "@nelvo/agent";
+import { realpath } from "node:fs/promises"
+import { join } from "node:path"
+import type { RuntimeContext, Skill } from "./types.ts"
+import { readOptionalTextFile } from "./utils/file.ts"
+import type { AgentTool } from "@nelvo/agent"
 
 function escapeXml(text: string): string {
   return text
@@ -10,7 +10,7 @@ function escapeXml(text: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
+    .replaceAll("'", "&apos;")
 }
 
 /** 按 Pi 的分区结构构建 Nelvo 系统提示词，skill 正文在使用时按需读取。 */
@@ -19,19 +19,16 @@ export async function buildSystemPrompt(
   tools: AgentTool<any>[],
   skills: Skill[],
 ): Promise<string> {
-  const { workDir, configDir } = runtimeContext;
+  const { workDir, configDir } = runtimeContext
   const sections = [
     "You are Nelvo, a local coding assistant. Work with the user to inspect their project and complete requested changes.",
-  ];
+  ]
   if (tools.length) {
     sections.push(
       `<tools>\n${tools
-        .map(
-          (tool) =>
-            `<tool name="${escapeXml(tool.name)}">${escapeXml(tool.description)}</tool>`,
-        )
+        .map((tool) => `<tool name="${escapeXml(tool.name)}">${escapeXml(tool.description)}</tool>`)
         .join("\n")}\n</tools>`,
-    );
+    )
   }
   sections.push(
     [
@@ -42,29 +39,27 @@ export async function buildSystemPrompt(
       "- Apply global and project instructions together. Prefer project instructions when they conflict.",
       "</rules>",
     ].join("\n"),
-  );
+  )
 
-  const context: string[] = [];
-  const seenFiles = new Set<string>();
+  const context: string[] = []
+  const seenFiles = new Set<string>()
   for (const directory of [configDir, workDir]) {
-    const path = join(directory, "AGENTS.md");
-    const content = await readOptionalTextFile(path);
+    const path = join(directory, "AGENTS.md")
+    const content = await readOptionalTextFile(path)
     if (content === undefined) {
-      continue;
+      continue
     }
-    const canonical = await realpath(path);
+    const canonical = await realpath(path)
     if (seenFiles.has(canonical)) {
-      continue;
+      continue
     }
-    seenFiles.add(canonical);
+    seenFiles.add(canonical)
     context.push(
       `<project_instructions path="${escapeXml(path)}">\n${escapeXml(content.replace(/^\uFEFF/, ""))}\n</project_instructions>`,
-    );
+    )
   }
   if (context.length) {
-    sections.push(
-      `<project_context>\n${context.join("\n\n")}\n</project_context>`,
-    );
+    sections.push(`<project_context>\n${context.join("\n\n")}\n</project_context>`)
   }
 
   if (skills.length && tools.some((tool) => tool.name === "load-skill")) {
@@ -86,8 +81,8 @@ export async function buildSystemPrompt(
         "</available_skills>",
         "</skills>",
       ].join("\n"),
-    );
+    )
   }
-  sections.push(`<cwd>\n${escapeXml(workDir)}\n</cwd>`);
-  return sections.join("\n\n");
+  sections.push(`<cwd>\n${escapeXml(workDir)}\n</cwd>`)
+  return sections.join("\n\n")
 }

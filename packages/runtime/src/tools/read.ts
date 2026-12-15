@@ -1,7 +1,7 @@
-import { Type } from "@sinclair/typebox";
-import { resolve } from "node:path";
-import { defineTool } from "../tool.ts";
-import { readTextFile } from "../utils/file.ts";
+import { Type } from "@sinclair/typebox"
+import { resolve } from "node:path"
+import { defineTool } from "../tool.ts"
+import { readTextFile } from "../utils/file.ts"
 
 const ReadParameters = Type.Object(
   {
@@ -11,7 +11,7 @@ const ReadParameters = Type.Object(
     }),
   },
   { additionalProperties: false },
-);
+)
 
 defineTool<typeof ReadParameters>((context) => ({
   name: "read",
@@ -22,6 +22,6 @@ defineTool<typeof ReadParameters>((context) => ({
   async execute({ path }, { signal }) {
     const filePath = resolve(context.workDir, path)
     const content = await readTextFile(filePath, signal)
-    return { content };
+    return { content }
   },
-}));
+}))

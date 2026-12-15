@@ -1,7 +1,7 @@
-import { Type } from "@sinclair/typebox";
-import { dirname } from "node:path";
-import { defineTool } from "../tool.ts";
-import { readTextFile } from "../utils/file.ts";
+import { Type } from "@sinclair/typebox"
+import { dirname } from "node:path"
+import { defineTool } from "../tool.ts"
+import { readTextFile } from "../utils/file.ts"
 
 const LoadSkillParameters = Type.Object(
   {
@@ -12,7 +12,7 @@ const LoadSkillParameters = Type.Object(
     }),
   },
   { additionalProperties: false },
-);
+)
 
 defineTool<typeof LoadSkillParameters>((context) => ({
   name: "load-skill",
@@ -21,13 +21,13 @@ defineTool<typeof LoadSkillParameters>((context) => ({
   parameters: LoadSkillParameters,
   executeMode: "parallel",
   async execute({ name }, { signal }) {
-    const skill = context.skills.find((skill) => skill.name === name);
+    const skill = context.skills.find((skill) => skill.name === name)
     if (!skill) {
-      throw new Error(`Unknown skill "${name}".`);
+      throw new Error(`Unknown skill "${name}".`)
     }
-    const content = await readTextFile(skill.path, signal);
+    const content = await readTextFile(skill.path, signal)
     return {
       content: `Skill: ${skill.name}\nLocation: ${skill.path}\nBase directory: ${dirname(skill.path)}\n\n${content}`,
-    };
+    }
   },
-}));
+}))

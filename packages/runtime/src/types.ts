@@ -1,19 +1,19 @@
-import type { AgentOptions } from "@nelvo/agent";
-import { type Static, Type } from "@sinclair/typebox";
+import type { AgentOptions } from "@nelvo/agent"
+import { type Static, Type } from "@sinclair/typebox"
 
 export type RuntimeContext = {
-  readonly workDir: string;
-  readonly configDir: string;
-};
+  readonly workDir: string
+  readonly configDir: string
+}
 
 export type Skill = {
-  readonly name: string;
-  readonly description: string;
-  readonly path: string;
-};
+  readonly name: string
+  readonly description: string
+  readonly path: string
+}
 
 export type ToolFactoryContext = RuntimeContext & {
-  readonly skills: readonly Skill[];
+  readonly skills: readonly Skill[]
 }
 
 export const ConfigSchema = Type.Object(
@@ -37,8 +37,7 @@ export const ConfigSchema = Type.Object(
         ),
         thinkingLevel: Type.Optional(
           Type.String({
-            description:
-              "The model's native reasoning effort. Omit or leave blank to use the model default.",
+            description: "The model's native reasoning effort. Omit or leave blank to use the model default.",
           }),
         ),
       },
@@ -47,17 +46,15 @@ export const ConfigSchema = Type.Object(
     runtime: Type.Optional(
       Type.Object(
         {
-          maxTurns: Type.Optional(
-            Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-          ),
+          maxTurns: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
         },
         { additionalProperties: false },
       ),
     ),
   },
   { additionalProperties: false },
-);
+)
 
 export type Config = Static<typeof ConfigSchema> & {
-  model: Pick<AgentOptions, "thinkingLevel">;
-};
+  model: Pick<AgentOptions, "thinkingLevel">
+}

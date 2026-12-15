@@ -1,9 +1,7 @@
-import type { Model } from "@nelvo/llm";
+import type { Model } from "@nelvo/llm"
 
 // 官方端点核对日期：2026-11-21。国内厂商默认使用中国区端点。
-const Providers: Readonly<
-  Record<string, Readonly<Pick<Model, "api" | "baseUrl">>>
-> = {
+const Providers: Readonly<Record<string, Readonly<Pick<Model, "api" | "baseUrl">>>> = {
   // https://developers.openai.com/api/docs
   openai: { api: "openai-completions", baseUrl: "https://api.openai.com/v1" },
   // https://ai.google.dev/gemini-api/docs/openai
@@ -40,16 +38,14 @@ const Providers: Readonly<
   },
   // https://platform.minimax.cn/docs/api-reference/text-openai-api
   minimax: { api: "openai-completions", baseUrl: "https://api.minimax.cn/v1" },
-};
+}
 
 export function getModel(id: string, provider: string): Model {
   if (!id.trim()) {
-    throw new Error("Model ID must not be empty.");
+    throw new Error("Model ID must not be empty.")
   }
   if (!Object.hasOwn(Providers, provider)) {
-    throw new Error(
-      `Unknown model provider "${provider}". Supported providers: ${Object.keys(Providers).join(", ")}.`,
-    );
+    throw new Error(`Unknown model provider "${provider}". Supported providers: ${Object.keys(Providers).join(", ")}.`)
   }
-  return { id, provider, ...Providers[provider]! };
+  return { id, provider, ...Providers[provider]! }
 }

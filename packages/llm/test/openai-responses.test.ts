@@ -1,6 +1,6 @@
-import { Type } from "@sinclair/typebox";
-import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { Type } from "@sinclair/typebox"
+import assert from "node:assert/strict"
+import { test, type TestContext } from "node:test"
 import {
   stream,
   type AssistantMessage,
@@ -8,63 +8,49 @@ import {
   type Model,
   type StreamEvent,
   type ThinkingLevel,
-} from "../src/index.ts";
+} from "../src/index.ts"
 
 const model: Model = {
   id: "test-model",
   provider: "openai",
   api: "openai-responses",
   baseUrl: "https://example.invalid/v1",
-};
+}
 const context: Context = {
   systemPrompt: "帮助用户",
   messages: [{ id: "question", role: "user", content: "查询订单" }],
   tools: [],
-};
+}
 
-type ResponseEvent = { type: string; [key: string]: unknown };
+type ResponseEvent = { type: string; [key: string]: unknown }
 
 function mockResponses(t: TestContext, ...responses: ResponseEvent[][]) {
-  const requests: Record<string, unknown>[] = [];
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async (url: RequestInfo | URL, init?: RequestInit) => {
-      assert.equal(String(url), `${model.baseUrl}/responses`);
-      assert.equal(init?.method, "POST");
-      assert.equal(
-        new Headers(init?.headers).get("authorization"),
-        "Bearer test-key",
-      );
-      const events = responses[requests.length];
-      assert.ok(events, "应当发出预期的模型请求");
-      requests.push(JSON.parse(String(init?.body)));
-      const body = events
-        .map(
-          (event, index) =>
-            `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number: index })}\n\n`,
-        )
-        .join("");
-      return new Response(body, {
-        headers: { "content-type": "text/event-stream" },
-      });
-    },
-  );
-  return requests;
+  const requests: Record<string, unknown>[] = []
+  t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(String(url), `${model.baseUrl}/responses`)
+    assert.equal(init?.method, "POST")
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-key")
+    const events = responses[requests.length]
+    assert.ok(events, "应当发出预期的模型请求")
+    requests.push(JSON.parse(String(init?.body)))
+    const body = events
+      .map((event, index) => `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number: index })}\n\n`)
+      .join("")
+    return new Response(body, {
+      headers: { "content-type": "text/event-stream" },
+    })
+  })
+  return requests
 }
 
 function completed(id: string, ...output: unknown[]): ResponseEvent {
   return {
     type: "response.completed",
     response: { id, status: "completed", output },
-  };
+  }
 }
 
-function message(
-  id: string,
-  text: string,
-  phase: "commentary" | "final_answer" = "final_answer",
-) {
+function message(id: string, text: string, phase: "commentary" | "final_answer" = "final_answer") {
   return {
     type: "message",
     id,
@@ -72,31 +58,27 @@ function message(
     role: "assistant",
     phase,
     content: [{ type: "output_text", text, annotations: [] }],
-  };
+  }
 }
 
-async function collect(
-  input: Context,
-  thinkingLevel?: ThinkingLevel,
-  selectedModel = model,
-) {
-  const events: StreamEvent[] = [];
+async function collect(input: Context, thinkingLevel?: ThinkingLevel, selectedModel = model) {
+  const events: StreamEvent[] = []
   for await (const event of stream(selectedModel, input, {
     apiKey: "test-key",
     thinkingLevel,
   })) {
-    events.push(event);
+    events.push(event)
   }
-  return events;
+  return events
 }
 
 test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参数", async (t) => {
-  const reply = message("msg_1", "你好");
-  const refusal = { type: "refusal", refusal: "无法继续" };
+  const reply = message("msg_1", "你好")
+  const refusal = { type: "refusal", refusal: "无法继续" }
   const output = [
     { type: "reasoning", id: "rs_1", summary: [] },
     { ...reply, content: [...reply.content, refusal] },
-  ];
+  ]
   const requests = mockResponses(t, [
     { type: "response.created", response: { id: "resp_1" } },
     {
@@ -118,8 +100,8 @@ test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参�
       delta: refusal.refusal,
     },
     completed("resp_1", ...output),
-  ]);
-  const events = await collect(context);
+  ])
+  const events = await collect(context)
   assert.deepEqual(events.slice(0, -1), [
     { type: "start" },
     { type: "text_start", contentIndex: 0 },
@@ -129,9 +111,9 @@ test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参�
     { type: "text_delta", contentIndex: 1, delta: "无法继续" },
     { type: "text_end", contentIndex: 0, content: "你好" },
     { type: "text_end", contentIndex: 1, content: "无法继续" },
-  ]);
-  const done = events.at(-1);
-  assert.ok(done?.type === "done");
+  ])
+  const done = events.at(-1)
+  assert.ok(done?.type === "done")
   assert.deepEqual(done.message, {
     id: "resp_1",
     role: "assistant",
@@ -148,7 +130,7 @@ test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参�
       },
       items: output,
     },
-  });
+  })
   assert.deepEqual(requests, [
     {
       model: model.id,
@@ -159,32 +141,32 @@ test("Responses 逐步发送文本和拒绝说明，使用模型默认生成参�
       store: false,
       stream: true,
     },
-  ]);
-});
+  ])
+})
 
 test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项和加密推理", async (t) => {
-  const parameters = Type.Object({ orderId: Type.Optional(Type.String()) });
-  const tool = { name: "lookup", description: "查询订单", parameters };
-  const query = { ...context, tools: [tool] };
-  const reasoning = { type: "reasoning", id: "rs_2", summary: [] };
+  const parameters = Type.Object({ orderId: Type.Optional(Type.String()) })
+  const tool = { name: "lookup", description: "查询订单", parameters }
+  const query = { ...context, tools: [tool] }
+  const reasoning = { type: "reasoning", id: "rs_2", summary: [] }
   const encryptedReasoning = {
     ...reasoning,
     encrypted_content: "encrypted-reasoning",
-  };
-  const commentary = message("msg_2", "开始查询", "commentary");
+  }
+  const commentary = message("msg_2", "开始查询", "commentary")
   const first = {
     type: "function_call",
     id: "fc_1",
     call_id: "call_1",
     name: tool.name,
     arguments: '{"orderId":"1"}',
-  };
+  }
   const second = {
     ...first,
     id: "fc_2",
     call_id: "call_2",
     arguments: '{"orderId":"2"}',
-  };
+  }
   const requests = mockResponses(
     t,
     [
@@ -227,11 +209,11 @@ test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项�
       completed("resp_2", reasoning, commentary, first, second),
     ],
     [completed("resp_3", message("msg_3", "查询完成"))],
-  );
+  )
 
-  const events = await collect(query, "high");
-  const done = events.at(-1);
-  assert.ok(done?.type === "done");
+  const events = await collect(query, "high")
+  const done = events.at(-1)
+  assert.ok(done?.type === "done")
   assert.deepEqual(
     events.filter((event) => event.type === "toolcall_end"),
     [
@@ -254,14 +236,12 @@ test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项�
         },
       },
     ],
-  );
+  )
   assert.deepEqual(
-    events
-      .filter((event) => event.type === "toolcall_delta")
-      .map((event) => event.contentIndex),
+    events.filter((event) => event.type === "toolcall_delta").map((event) => event.contentIndex),
     [1, 1, 2, 2, 1],
-  );
-  assert.deepEqual(requests[0]?.reasoning, { effort: "high" });
+  )
+  assert.deepEqual(requests[0]?.reasoning, { effort: "high" })
   assert.deepEqual(requests[0]?.tools, [
     {
       ...tool,
@@ -269,7 +249,7 @@ test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项�
       strict: false,
       parameters: JSON.parse(JSON.stringify(parameters)),
     },
-  ]);
+  ])
 
   const followup = await collect({
     ...query,
@@ -284,7 +264,7 @@ test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项�
       },
       { role: "tool", toolCallId: "call_2", content: "结果二" },
     ],
-  });
+  })
   assert.deepEqual(requests[1]?.input, [
     { role: "user", content: "查询订单" },
     encryptedReasoning,
@@ -293,14 +273,14 @@ test("Responses 按 call_id 组装并行工具调用，续跑时重放输出项�
     second,
     { type: "function_call_output", call_id: "call_1", output: "结果一" },
     { type: "function_call_output", call_id: "call_2", output: "结果二" },
-  ]);
+  ])
   assert.deepEqual(followup[2], {
     type: "text_delta",
     contentIndex: 0,
     delta: "查询完成",
-  });
-  assert.equal(followup.at(-1)?.type, "done");
-});
+  })
+  assert.equal(followup.at(-1)?.type, "done")
+})
 
 test("Responses 原消息、复制和 JSON 恢复后的消息均重放完整协议数据", async (t) => {
   const output = [
@@ -318,24 +298,18 @@ test("Responses 原消息、复制和 JSON 恢复后的消息均重放完整协�
       name: "lookup",
       arguments: '{"orderId":"1"}',
     },
-  ];
-  const followup = [completed("resp_4", message("msg_4", "收到"))];
-  const requests = mockResponses(
-    t,
-    [completed("resp_old", ...output)],
-    followup,
-    followup,
-    followup,
-  );
-  const done = (await collect(context)).at(-1);
-  assert.ok(done?.type === "done");
+  ]
+  const followup = [completed("resp_4", message("msg_4", "收到"))]
+  const requests = mockResponses(t, [completed("resp_old", ...output)], followup, followup, followup)
+  const done = (await collect(context)).at(-1)
+  assert.ok(done?.type === "done")
 
   const expectedInput = [
     { role: "user", content: "查询订单" },
     { role: "assistant", content: "历史回复" },
     ...output,
     { type: "function_call_output", call_id: "call_old", output: "结果" },
-  ];
+  ]
   for (const previousMessage of [
     done.message,
     structuredClone(done.message),
@@ -353,13 +327,13 @@ test("Responses 原消息、复制和 JSON 恢复后的消息均重放完整协�
         previousMessage,
         { role: "tool", toolCallId: "call_old", content: "结果" },
       ],
-    });
-    assert.equal(events.at(-1)?.type, "done");
+    })
+    assert.equal(events.at(-1)?.type, "done")
   }
   for (const request of requests.slice(1)) {
-    assert.deepEqual(request.input, expectedInput);
+    assert.deepEqual(request.input, expectedInput)
   }
-});
+})
 
 test("Responses 缺失协议数据或来源不匹配时从通用内容构建历史", async (t) => {
   const original: AssistantMessage = {
@@ -374,12 +348,12 @@ test("Responses 缺失协议数据或来源不匹配时从通用内容构建历�
         arguments: { orderId: "1" },
       },
     ],
-  };
+  }
   const source = {
     id: model.id,
     provider: model.provider,
     baseUrl: model.baseUrl,
-  };
+  }
   const previousMessages: AssistantMessage[] = [
     original,
     ...[
@@ -401,23 +375,14 @@ test("Responses 缺失协议数据或来源不匹配时从通用内容构建历�
         ],
       },
     })),
-  ];
-  const requests = mockResponses(
-    t,
-    ...previousMessages.map(() => [
-      completed("resp_new", message("msg_new", "收到")),
-    ]),
-  );
+  ]
+  const requests = mockResponses(t, ...previousMessages.map(() => [completed("resp_new", message("msg_new", "收到"))]))
   for (const previousMessage of previousMessages) {
     const events = await collect({
       ...context,
-      messages: [
-        ...context.messages,
-        previousMessage,
-        { role: "tool", toolCallId: "call_old", content: "结果" },
-      ],
-    });
-    assert.equal(events.at(-1)?.type, "done");
+      messages: [...context.messages, previousMessage, { role: "tool", toolCallId: "call_old", content: "结果" }],
+    })
+    assert.equal(events.at(-1)?.type, "done")
   }
   for (const request of requests) {
     assert.deepEqual(request.input, [
@@ -430,9 +395,9 @@ test("Responses 缺失协议数据或来源不匹配时从通用内容构建历�
         arguments: '{"orderId":"1"}',
       },
       { type: "function_call_output", call_id: "call_old", output: "结果" },
-    ]);
+    ])
   }
-});
+})
 
 test("Responses 的失败、不完整、断流和无效参数均以 error 结束", async (t) => {
   const responses = [
@@ -460,22 +425,16 @@ test("Responses 的失败、不完整、断流和无效参数均以 error 结束
       }),
     ],
     [{ type: "error", code: "test_error", message: "流式错误" }],
-  ];
-  mockResponses(t, ...responses);
-  for (const detail of [
-    /模型失败/,
-    /max_output_tokens/,
-    /Stream not finished/,
-    /must be a JSON object/,
-    /流式错误/,
-  ]) {
-    const events = await collect(context);
-    const last = events.at(-1);
-    assert.ok(last?.type === "error");
-    assert.match(last.error.message, detail);
+  ]
+  mockResponses(t, ...responses)
+  for (const detail of [/模型失败/, /max_output_tokens/, /Stream not finished/, /must be a JSON object/, /流式错误/]) {
+    const events = await collect(context)
+    const last = events.at(-1)
+    assert.ok(last?.type === "error")
+    assert.match(last.error.message, detail)
     assert.equal(
       events.some((event) => event.type === "done"),
       false,
-    );
+    )
   }
-});
+})
