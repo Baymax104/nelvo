@@ -85,6 +85,6 @@ export const RuntimeToolDataSchema = FileToolDataSchema
 export type RuntimeToolData = Static<typeof RuntimeToolDataSchema>
 
 export type RuntimeEvent =
-  | Exclude<AgentEvent, { type: "tool_execute_start" }>
+  | Exclude<AgentEvent, { type: "tool_execute_start" | "tool_execute_end" }>
   | (Extract<AgentEvent, { type: "tool_execute_start" }> & { info: RuntimeToolInfo })
   | (Omit<Extract<AgentEvent, { type: "tool_execute_end" }>, "data"> & { data?: RuntimeToolData })

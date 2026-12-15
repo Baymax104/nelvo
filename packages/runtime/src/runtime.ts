@@ -13,7 +13,14 @@ import { loadSkills } from "./skills.ts"
 import { buildSystemPrompt } from "./system-prompt.ts"
 import { createTools } from "./tool.ts"
 import "./tools/index.ts"
-import { RuntimeToolDataSchema, type Config, type RuntimeContext, type RuntimeEvent, type RuntimeTool, type RuntimeToolInfo } from "./types.ts"
+import {
+    RuntimeToolDataSchema,
+    type Config,
+    type RuntimeContext,
+    type RuntimeEvent,
+    type RuntimeTool,
+    type RuntimeToolInfo,
+} from "./types.ts"
 
 export class AgentRuntime {
   private readonly agent: Agent
@@ -102,33 +109,36 @@ export class AgentRuntime {
   }
 
   private toRuntimeEvent(event: AgentEvent): RuntimeEvent {
-    if (event.type === "tool_execute_end") {
-      const { data, ...end } = event
-      return Value.Check(RuntimeToolDataSchema, data) ? { ...end, data } : end
-    }
-    if (event.type !== "tool_execute_start") {
-      return event
-    }
-    // inject tool runtime info into tool_execute_start event
-    const { name, arguments: args } = event.toolCall
-    const tool = this.tools.find((it) => it.name === name)
-    const info: RuntimeToolInfo = {
-      kind: tool?.kind ?? "other",
-      title: name,
-    }
-
-    if (tool?.describe) {
-      try {
-        const input = structuredClone(args)
-        if (Value.Check(tool.parameters, input)) {
-          const description = tool.describe(input)
-          info.title = description.title ?? name
-          info.locations = description.locations
+    switch (event.type) {
+      case "tool_execute_start": {
+        // inject tool runtime info into tool_execute_start event
+        const { name, arguments: args } = event.toolCall
+        const tool = this.tools.find((it) => it.name === name)
+        const info: RuntimeToolInfo = {
+          kind: tool?.kind ?? "other",
+          title: name,
         }
-      } catch {
-        // quiet
+
+        if (tool?.describe) {
+          try {
+            const input = structuredClone(args)
+            if (Value.Check(tool.parameters, input)) {
+              const description = tool.describe(input)
+              info.title = description.title ?? name
+              info.locations = description.locations
+            }
+          } catch {
+            // quiet
+          }
+        }
+        return { ...event, info }
       }
+      case "tool_execute_end": {
+        const { data, ...end } = event
+        return Value.Check(RuntimeToolDataSchema, data) ? { ...end, data } : end
+      }
+      default:
+        return event
     }
-    return { ...event, info }
   }
 }
