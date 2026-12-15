@@ -13,7 +13,7 @@ const ReadParameters = Type.Object(
   { additionalProperties: false },
 );
 
-defineTool<typeof ReadParameters>((context: { workDir: string }) => ({
+defineTool<typeof ReadParameters>((context) => ({
   name: "read",
   description:
     "Read the entire contents of a UTF-8 text file. Relative paths are resolved from the runtime working directory.",

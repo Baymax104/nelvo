@@ -12,6 +12,10 @@ export type Skill = {
   readonly path: string;
 };
 
+export type ToolFactoryContext = RuntimeContext & {
+  readonly skills: readonly Skill[];
+}
+
 export const ConfigSchema = Type.Object(
   {
     model: Type.Object(

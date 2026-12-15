@@ -1,0 +1,16 @@
+{
+  "name": "@nelvo/acp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --experimental-strip-types src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.15.0",
+    "@nelvo/agent": "workspace:*",
+    "@nelvo/runtime": "workspace:*"
+  }
+}

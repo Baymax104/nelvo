@@ -197,6 +197,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/runtime
 
+  packages/acp:
+    dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 2.15.0
+        version: 2.15.0(zod@3.25.76)
+      '@nelvo/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@nelvo/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+
   packages/agent:
     dependencies:
       '@nelvo/llm':
@@ -237,6 +249,15 @@ importers:
         version: 2.9.1
 
 packages:
+
+  '@agentclientprotocol/sdk@2.15.0':
+    resolution: {integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@cacheable/memory@2.2.0':
     resolution: {integrity: sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ==}
@@ -741,6 +762,10 @@ packages:
 
 snapshots:
 
+  '@agentclientprotocol/sdk@2.15.0(zod@3.25.76)':
+    dependencies:
+      zod: 3.25.76
+
   '@cacheable/memory@2.2.0':
     dependencies:
       '@cacheable/utils': 2.5.0
@@ -1209,5 +1234,4 @@ snapshots:
 
   yocto-queue@0.1.0: {}
 
-  zod@3.25.76:
-    optional: true
+  zod@3.25.76: {}

@@ -3,8 +3,8 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { defineTool } from "../tool.ts";
 import {
-    countFileLineChanges,
-    type FileLineChanges,
+  countFileLineChanges,
+  type FileLineChanges,
 } from "../utils/file-changes.ts";
 import { readTextFile } from "../utils/file.ts";
 
@@ -39,30 +39,28 @@ async function readPreviousContent(
   }
 }
 
-defineTool<typeof WriteParameters, FileLineChanges>(
-  (context: { workDir: string }) => ({
-    name: "write",
-    description:
-      "Write UTF-8 text to a file, replacing its entire contents if it exists. Create missing parent directories. Relative paths are resolved from the runtime working directory.",
-    parameters: WriteParameters,
-    executeMode: "sequential",
-    async execute({ path, content }, {signal}) {
-      const filePath = resolve(context.workDir, path);
+defineTool<typeof WriteParameters, FileLineChanges>((context) => ({
+  name: "write",
+  description:
+    "Write UTF-8 text to a file, replacing its entire contents if it exists. Create missing parent directories. Relative paths are resolved from the runtime working directory.",
+  parameters: WriteParameters,
+  executeMode: "sequential",
+  async execute({ path, content }, { signal }) {
+    const filePath = resolve(context.workDir, path);
 
-      signal?.throwIfAborted()
-      await mkdir(dirname(filePath), { recursive: true });
-      const previous = await readPreviousContent(filePath, signal);
-      const data =
-        previous === undefined
-          ? undefined
-          : countFileLineChanges(previous, content);
+    signal?.throwIfAborted()
+    await mkdir(dirname(filePath), { recursive: true });
+    const previous = await readPreviousContent(filePath, signal);
+    const data =
+      previous === undefined
+        ? undefined
+        : countFileLineChanges(previous, content);
 
-      signal?.throwIfAborted()
-      await writeFile(filePath, content, "utf8");
-      return {
-        content: `Wrote ${Buffer.byteLength(content, "utf8")} bytes to ${filePath}.`,
-        ...(data && { data }),
-      };
-    },
-  }),
-);
+    signal?.throwIfAborted()
+    await writeFile(filePath, content, "utf8");
+    return {
+      content: `Wrote ${Buffer.byteLength(content, "utf8")} bytes to ${filePath}.`,
+      ...(data && { data }),
+    };
+  },
+}));

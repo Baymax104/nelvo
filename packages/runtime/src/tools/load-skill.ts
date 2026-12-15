@@ -1,7 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import { dirname } from "node:path";
 import { defineTool } from "../tool.ts";
-import type { Skill } from "../types.ts";
 import { readTextFile } from "../utils/file.ts";
 
 const LoadSkillParameters = Type.Object(
@@ -15,13 +14,13 @@ const LoadSkillParameters = Type.Object(
   { additionalProperties: false },
 );
 
-defineTool<typeof LoadSkillParameters>((context: { skills: Skill[] }) => ({
+defineTool<typeof LoadSkillParameters>((context) => ({
   name: "load-skill",
   description:
     "Load a skill by its exact name from the available skills. Return its complete SKILL.md and base directory. Follow the loaded instructions and resolve relative paths from that directory.",
   parameters: LoadSkillParameters,
   executeMode: "parallel",
-  async execute({ name }, {signal}) {
+  async execute({ name }, { signal }) {
     const skill = context.skills.find((skill) => skill.name === name);
     if (!skill) {
       throw new Error(`Unknown skill "${name}".`);

@@ -107,9 +107,6 @@ export type CurrentRun = {
   abortController: AbortController;
 };
 
-export type ToolFactory<Parameter extends TSchema = TSchema, Data = unknown> = (
-  context: any,
-) => AgentTool<Parameter, Data>;
 
 export type ToolPermission = "allow" | "reject"
 
