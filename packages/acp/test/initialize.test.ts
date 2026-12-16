@@ -42,7 +42,7 @@ for (const version of [PROTOCOL_VERSION, PROTOCOL_VERSION + 1]) {
     assert.equal(response.result.protocolVersion, PROTOCOL_VERSION)
     assert.equal(response.result.agentInfo.name, "nelvo")
     assert.equal(response.result.agentInfo.version, pkg.version)
-    assert.deepEqual(response.result.agentCapabilities, {})
+    assert.deepEqual(response.result.agentCapabilities, { sessionCapabilities: { close: {} } })
     assert.deepEqual(response.result.authMethods, [])
   })
 }

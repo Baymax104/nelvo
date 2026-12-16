@@ -14,8 +14,12 @@ test("stdio 拒绝无效工作目录，携带 MCP 配置创建独立会话并验
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const mockModel = `
     let count = 0
-    globalThis.fetch = async (_, { signal }) => {
-      const wait = ++count === 2
+    globalThis.fetch = async (_, { signal, body: payload }) => {
+      const request = JSON.parse(payload)
+      if (count === 0 ? request.reasoning_effort !== "medium" : Object.hasOwn(request, "reasoning_effort")) {
+        throw new Error("Unexpected reasoning_effort: " + request.reasoning_effort)
+      }
+      const wait = ++count === 2 || count === 5
       const body = new ReadableStream({
         start(controller) {
           const send = text => controller.enqueue(new TextEncoder().encode("data: " + text + "\\n\\n"))
@@ -75,7 +79,7 @@ test("stdio 拒绝无效工作目录，携带 MCP 配置创建独立会话并验
     assert.match(await readFile(join(cwd, ".nelvo", "config.toml"), "utf8"), /\[model\]/)
     await writeFile(
       join(cwd, ".nelvo", "config.toml"),
-      '[model]\nid = "custom-model"\nprovider = "deepseek"\napiKey = "test"\n',
+      '[model]\nid = "custom-model"\nprovider = "deepseek"\napiKey = "test"\nthinkingLevel = "high"\n',
     )
     const second = await request("session/new", {
       cwd,
@@ -85,15 +89,38 @@ test("stdio 拒绝无效工作目录，携带 MCP 配置创建独立会话并验
     assert.ok(first.result?.sessionId)
     assert.ok(second.result?.sessionId)
     assert.notEqual(first.result.sessionId, second.result.sessionId)
+    for (const [response, level] of [[first, "default"], [second, "high"]] as const) {
+      const option = response.result.configOptions.find((item: { id: string }) => item.id === "thinking_level")
+      assert.equal(option.type, "select")
+      assert.equal(option.category, "thought_level")
+      assert.equal(option.currentValue, level)
+      assert.deepEqual(
+        option.options.map((item: { value: string }) => item.value),
+        ["default", "low", "medium", "high", "xhigh", "max"],
+      )
+    }
     const sessionId = second.result.sessionId
     const prompt = [{ type: "text", text: "开始" }]
     const unknown = await request("session/prompt", { sessionId: "missing", prompt })
     assert.ok(unknown.error)
+    const idle = { sessionId: first.result.sessionId }
+    assert.deepEqual((await request("session/close", idle)).result, {})
+    const method = "session/set_config_option"
+    const configId = "thinking_level"
+    const closedConfig = await request(method, { ...idle, configId, value: "low" })
+    assert.equal(closedConfig.error?.code, unknown.error.code)
+    assert.equal((await request("session/close", idle)).error?.code, unknown.error.code)
+    assert.equal((await request("session/prompt", { ...idle, prompt })).error?.code, unknown.error.code)
     for (const invalid of [[], [{ type: "text", text: "  " }], [...prompt, { type: "image", mimeType: "image/png", data: "YQ==" }]]) {
       const response = await request("session/prompt", { sessionId, prompt: invalid })
       assert.equal(response.error?.code, -32602)
     }
-    for (const cancel of [false, true, false]) {
+    for (const [cancel, value] of [[false, "medium"], [true, "default"], [false, undefined]] as const) {
+      if (value) {
+        const updated = await request(method, { sessionId, configId, value })
+        const option = updated.result.configOptions.find((item: { id: string }) => item.id === configId)
+        assert.equal(option.currentValue, value)
+      }
       child.stdin.write(
         JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "session/prompt", params: { sessionId, prompt } }) + "\n",
       )
@@ -137,6 +164,17 @@ test("stdio 拒绝无效工作目录，携带 MCP 配置创建独立会话并验
     assert.equal(response.id, id)
     assert.equal(response.result?.stopReason, "cancelled")
     await assert.rejects(readFile(join(cwd, "cancelled.txt")), { code: "ENOENT" })
+
+    const promptId = ++id
+    child.stdin.write(
+      JSON.stringify({ jsonrpc: "2.0", id: promptId, method: "session/prompt", params: { sessionId, prompt } }) + "\n",
+    )
+    assert.equal((await receive()).params.update.content.text, "等待")
+    const closeId = ++id
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: closeId, method: "session/close", params: { sessionId } }) + "\n")
+    const replies = [await receive(), await receive()]
+    assert.equal(replies.find((reply) => reply.id === promptId)?.result?.stopReason, "cancelled")
+    assert.deepEqual(replies.find((reply) => reply.id === closeId)?.result, {})
   } finally {
     child.stdin.end()
     const [code] = await closed

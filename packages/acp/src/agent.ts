@@ -7,11 +7,20 @@ export class AcpAgent {
   private readonly configDir: string
   private readonly sessions = new Map<string, AcpSession>()
   private readonly pendingSessions = new Set<Promise<AcpSession>>()
+  private readonly closingSessions = new Set<Promise<void>>()
   private disposal?: Promise<void>
   private clientCapabilities: acp.ClientCapabilities = {}
 
   constructor(configDir: string) {
     this.configDir = configDir
+  }
+
+  private requireSession(sessionId: string): AcpSession {
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      throw acp.RequestError.sessionNotFound(sessionId)
+    }
+    return session
   }
 
   async initialize(params: acp.InitializeRequest): Promise<acp.InitializeResponse> {
@@ -22,7 +31,11 @@ export class AcpAgent {
         name: "nelvo",
         version: pkg.version,
       },
-      agentCapabilities: {},
+      agentCapabilities: {
+        sessionCapabilities: {
+          close: {},
+        },
+      },
       authMethods: [],
     }
   }
@@ -40,22 +53,36 @@ export class AcpAgent {
         throw new Error("Agent is disposed.")
       }
       this.sessions.set(session.id, session)
-      return { sessionId: session.id }
+      return {
+        sessionId: session.id,
+        configOptions: session.configOptions,
+      }
     } finally {
       this.pendingSessions.delete(creating)
     }
   }
 
   async prompt({ sessionId, prompt }: acp.PromptRequest): Promise<acp.PromptResponse> {
-    const session = this.sessions.get(sessionId)
-    if (!session) {
-      throw acp.RequestError.sessionNotFound(sessionId)
-    }
+    const session = this.requireSession(sessionId)
     return session.prompt(prompt)
   }
 
   cancel({ sessionId }: acp.CancelNotification) {
     this.sessions.get(sessionId)?.cancel()
+  }
+
+  async closeSession({ sessionId }: acp.CloseSessionRequest): Promise<acp.CloseSessionResponse> {
+    const session = this.requireSession(sessionId)
+    this.sessions.delete(sessionId)
+    const closing = session.dispose()
+    this.closingSessions.add(closing)
+
+    try {
+      await closing
+      return {}
+    } finally {
+      this.closingSessions.delete(closing)
+    }
   }
 
   dispose(): Promise<void> {
@@ -72,6 +99,7 @@ export class AcpAgent {
         ),
       ),
       ...[...this.sessions.values()].map((it) => it.dispose()),
+      ...this.closingSessions,
     ]
     this.sessions.clear()
     this.disposal = Promise.allSettled(disposals).then((results) => {
@@ -81,5 +109,10 @@ export class AcpAgent {
       }
     })
     return this.disposal
+  }
+
+  async setSessionConfigOption(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse> {
+    const session = this.requireSession(params.sessionId)
+    return session.setConfigOption(params)
   }
 }

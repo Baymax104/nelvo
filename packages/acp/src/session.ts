@@ -1,9 +1,25 @@
-import { RequestError, type ContentBlock, type PromptResponse } from "@agentclientprotocol/sdk"
+import {
+    RequestError,
+    type ContentBlock,
+    type PromptResponse,
+    type SessionConfigOption,
+    type SetSessionConfigOptionRequest,
+    type SetSessionConfigOptionResponse,
+} from "@agentclientprotocol/sdk"
 import { AgentRuntime, loadConfig, requireDirectory } from "@nelvo/runtime"
 import { randomUUID } from "node:crypto"
 import { isAbsolute, join } from "node:path"
 import { AcpHost, type AcpClient } from "./host.ts"
 import { AcpRun } from "./run.ts"
+
+const thinkingLevelOptions = [
+  { value: "default", name: "Default" },
+  { value: "low", name: "Low" },
+  { value: "medium", name: "Medium" },
+  { value: "high", name: "High" },
+  { value: "xhigh", name: "Extra High" },
+  { value: "max", name: "Max" },
+] as const
 
 export class AcpSession {
   private readonly host: AcpHost
@@ -28,10 +44,6 @@ export class AcpSession {
     const host = new AcpHost(client, randomUUID())
     const runtime = await AgentRuntime.create(workDir, configDir, config, host)
     return new AcpSession(runtime, host)
-  }
-
-  get id(): string {
-    return this.host.sessionId
   }
 
   async prompt(prompt: ContentBlock[]): Promise<PromptResponse> {
@@ -68,5 +80,43 @@ export class AcpSession {
       await Promise.allSettled([run.result])
     }
     await this.runtime.dispose()
+  }
+
+  get id(): string {
+    return this.host.sessionId
+  }
+
+  get configOptions(): SessionConfigOption[] {
+    return [
+      {
+        id: "thinking_level",
+        name: "Thinking Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: this.runtime.thinkingLevel ?? "default",
+        options: [...thinkingLevelOptions],
+      },
+    ]
+  }
+
+  async setConfigOption({ configId, value }: SetSessionConfigOptionRequest): Promise<SetSessionConfigOptionResponse> {
+    if (this.disposal) {
+      throw new Error("Session is disposed.")
+    }
+
+    switch (configId) {
+      case "thinking_level": {
+        const option = thinkingLevelOptions.find((it) => it.value === value)
+        if (!option) {
+          throw RequestError.invalidParams(undefined, "Invalid thinking level.")
+        }
+        await this.runtime.setThinkingLevel(option.value === "default" ? undefined : option.value)
+        break
+      }
+      default:
+        throw RequestError.invalidParams(undefined, `Unknown config option: ${configId}`)
+    }
+
+    return { configOptions: this.configOptions }
   }
 }

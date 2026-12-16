@@ -148,6 +148,40 @@ test("拒绝不支持的思考档位并保留原配置", async (t) => {
   assert.equal(await readFile(file, "utf8"), invalid)
 })
 
+test("推理强度按 Runtime 隔离，Run 启动时读取配置，恢复默认后省略请求字段", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-thinking-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const config = {
+    model: { id: "custom-model", provider: "deepseek", apiKey: "test", thinkingLevel: "low" as const },
+  }
+  const first = await AgentRuntime.create(root, root, config)
+  t.after(() => first.dispose())
+  const second = await AgentRuntime.create(root, root, config)
+  t.after(() => second.dispose())
+  const requests: Record<string, unknown>[] = []
+  t.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(JSON.parse(String(init?.body)))
+    const chunk = { id: "reply", choices: [{ index: 0, finish_reason: "stop", delta: { content: "OK" } }] }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    })
+  })
+
+  assert.equal(first.thinkingLevel, "low")
+  const run = first.createRun("第一轮")
+  await first.setThinkingLevel("high")
+  assert.equal(first.thinkingLevel, "high")
+  assert.equal(second.thinkingLevel, "low")
+  const running = run.start()
+  await first.setThinkingLevel(undefined)
+  await running
+  assert.equal(first.thinkingLevel, undefined)
+  await first.prompt("第二轮")
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0]!.reasoning_effort, "high")
+  assert.equal(Object.hasOwn(requests[1]!, "reasoning_effort"), false)
+})
+
 test("模型请求省略空思考档位，并原样发送合法档位", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nelvo-config-"))
   t.after(() => rm(root, { recursive: true, force: true }))

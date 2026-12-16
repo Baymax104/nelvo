@@ -1,11 +1,12 @@
+import { RequestError } from "@agentclientprotocol/sdk"
 import { AgentRuntime } from "@nelvo/runtime"
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { AcpHost, type AcpClient } from "../src/host.ts"
 import { AcpAgent } from "../src/agent.ts"
+import { AcpHost, type AcpClient } from "../src/host.ts"
 import { AcpSession } from "../src/session.ts"
 
 const client = {
@@ -49,6 +50,72 @@ test("会话创建失败由原请求报告，不导致并发关闭失败", async
   const creating = assert.rejects(agent.newSession({ cwd: join(cwd, "missing"), mcpServers: [] }, client))
   await agent.dispose()
   await creating
+})
+
+test("关闭会话立即移除 ID，Agent 与关闭请求都等待 Runtime 释放", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "nelvo-close-"))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const agent = new AcpAgent(cwd)
+  const { sessionId } = await agent.newSession({ cwd, mcpServers: [] }, client)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const original = AgentRuntime.prototype.dispose
+  const dispose = t.mock.method(AgentRuntime.prototype, "dispose", async function (this: AgentRuntime) {
+    await gate
+    await original.call(this)
+  })
+  let closed = false
+  let disposed = false
+  const closing = agent.closeSession({ sessionId }).then((result) => {
+    closed = true
+    return result
+  })
+  try {
+    const error = RequestError.sessionNotFound(sessionId)
+    await assert.rejects(agent.prompt({ sessionId, prompt: [] }), { code: error.code })
+    const shutdown = agent.dispose().then(() => {
+      disposed = true
+    })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(closed, false)
+    assert.equal(disposed, false)
+    release()
+    await shutdown
+    assert.deepEqual(await closing, {})
+    assert.equal(dispose.mock.callCount(), 1)
+  } finally {
+    release()
+    await Promise.all([closing, agent.dispose()])
+  }
+})
+
+test("推理强度仅修改当前会话，非法输入保留原值，配置文件保持不变", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "nelvo-options-"))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const file = join(cwd, "config.toml")
+  const config = '[model]\nid = "custom-model"\nprovider = "deepseek"\nthinkingLevel = "low"\n'
+  await writeFile(file, config)
+  const first = await AcpSession.create(cwd, cwd, client)
+  t.after(() => first.dispose())
+  const second = await AcpSession.create(cwd, cwd, client)
+  t.after(() => second.dispose())
+  const original = second.configOptions
+  const params = { sessionId: first.id, configId: "thinking_level" }
+  const updated = await first.setConfigOption({ ...params, value: "high" })
+  const expected = original.map((item) => item.id === params.configId ? { ...item, currentValue: "high" } : item)
+  assert.deepEqual(updated.configOptions, expected)
+  for (const invalid of [
+    { ...params, value: "ultra" },
+    { ...params, type: "boolean" as const, value: true },
+    { ...params, configId: "unknown", value: "medium" },
+  ]) {
+    await assert.rejects(first.setConfigOption(invalid), { code: -32602 })
+    assert.deepEqual(first.configOptions, expected)
+  }
+  assert.deepEqual(second.configOptions, original)
+  assert.equal(await readFile(file, "utf8"), config)
 })
 
 test("相同工作目录的会话独立创建和释放", async (t) => {

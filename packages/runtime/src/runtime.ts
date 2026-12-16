@@ -1,10 +1,10 @@
 import {
-  Agent,
-  type AgentConfig,
-  type AgentHost,
-  type AgentOptions,
-  type AgentRunEvent,
-  type RunResult,
+    Agent,
+    type AgentConfig,
+    type AgentHost,
+    type AgentOptions,
+    type AgentRunEvent,
+    type RunResult,
 } from "@nelvo/agent"
 import { Value } from "@sinclair/typebox/value"
 import { map, share, type Observable } from "rxjs"
@@ -14,14 +14,14 @@ import { buildSystemPrompt } from "./system-prompt.ts"
 import { createTools } from "./tool.ts"
 import "./tools/index.ts"
 import {
-  RuntimeToolDataSchema,
-  type Config,
-  type RuntimeContext,
-  type RuntimeEvent,
-  type RuntimeRun,
-  type RuntimeRunEvent,
-  type RuntimeTool,
-  type RuntimeToolInfo,
+    RuntimeToolDataSchema,
+    type Config,
+    type RuntimeContext,
+    type RuntimeEvent,
+    type RuntimeRun,
+    type RuntimeRunEvent,
+    type RuntimeTool,
+    type RuntimeToolInfo,
 } from "./types.ts"
 
 export class AgentRuntime {
@@ -115,5 +115,13 @@ export class AgentRuntime {
       default:
         return event
     }
+  }
+
+  get thinkingLevel(): AgentOptions["thinkingLevel"] {
+    return this.agent.config.options.thinkingLevel
+  }
+
+  setThinkingLevel(level: AgentOptions["thinkingLevel"]): Promise<void> {
+    return this.agent.configure().setOptions({ thinkingLevel: level }).apply()
   }
 }

@@ -8,4 +8,6 @@ export function createAcp(agent: AcpAgent) {
     .onRequest("session/new", ({ params, client }) => agent.newSession(params, client))
     .onRequest("session/prompt", ({ params }) => agent.prompt(params))
     .onNotification("session/cancel", ({ params }) => agent.cancel(params))
+    .onRequest("session/close", ({ params }) => agent.closeSession(params))
+    .onRequest("session/set_config_option", ({ params }) => agent.setSessionConfigOption(params))
 }
