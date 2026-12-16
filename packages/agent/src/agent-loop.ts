@@ -10,12 +10,9 @@ export async function runAgentLoop(
   options?: AgentOptions,
   signal?: AbortSignal,
 ): Promise<RunResult> {
-  await emit({ type: "run_start" })
-
   const maxTurns = options?.maxTurns ?? 20
   if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) {
     const error = new Error(`Max Turns (${maxTurns}) is not allowed.`)
-    await emit({ type: "run_end", finishReason: "error", error })
     return { finishReason: "error", error }
   }
 
@@ -36,21 +33,18 @@ export async function runAgentLoop(
       signal?.throwIfAborted()
       // no more tool call
       if (toolResults.length === 0) {
-        await emit({ type: "run_end", finishReason: "completed" })
         return { finishReason: "completed" }
       }
       retry = 0 // refresh retry
       turn++
     } catch (e) {
       if (signal?.aborted) {
-        await emit({ type: "run_end", finishReason: "cancelled" })
         return { finishReason: "cancelled" }
       }
 
       // retry with the same history
       if (retry >= 5) {
         const error = e instanceof Error ? e : new Error(String(e))
-        await emit({ type: "run_end", finishReason: "error", error })
         return { finishReason: "error", error }
       }
       retry++
@@ -58,7 +52,6 @@ export async function runAgentLoop(
     }
   }
 
-  await emit({ type: "run_end", finishReason: "maxTurns" })
   return { finishReason: "maxTurns" }
 }
 

@@ -1,20 +1,58 @@
+import { AgentRuntime, loadConfig, type RuntimeRun, type RuntimeRunEvent } from "@nelvo/runtime"
+import { Subject } from "rxjs"
+import type { SessionUpdate, SessionNotification } from "@agentclientprotocol/sdk"
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { after, before, test } from "node:test"
-import { AcpSession } from "../src/session.ts"
+import { after, before, mock, test } from "node:test"
+import { AcpHost } from "../src/host.ts"
+import { AcpRun } from "../src/run.ts"
 
-let session: AcpSession
+let runtime: AgentRuntime
+let run: AcpRun
+let finish!: () => void
 let root: string
+
+const events = new Subject<RuntimeRunEvent>()
+const updates: SessionUpdate[] = []
+
+function emit(event: RuntimeRunEvent) {
+  events.next(event)
+  return updates.shift()
+}
 
 before(async () => {
   root = await mkdtemp(join(tmpdir(), "nelvo-update-"))
-  session = await AcpSession.create(root, root)
+  const host = new AcpHost({
+    async request(): Promise<never> {
+      throw new Error("Unexpected request")
+    },
+    async notify(_method: string, params: unknown) {
+      updates.push((params as SessionNotification).update)
+    },
+  }, "session")
+  runtime = await AgentRuntime.create(root, root, await loadConfig(join(root, "config.toml")), host)
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  mock.method(runtime, "createRun", (): RuntimeRun => ({
+    id: runId,
+    events$: events.asObservable(),
+    cancel: finish,
+    async start() {
+      await pending
+      events.complete()
+      return { finishReason: "completed" }
+    },
+  }))
+  run = AcpRun.start(runtime, host, [{ type: "text", text: "开始" }])
 })
 
 after(async () => {
-  await session?.dispose()
+  finish()
+  await run.result
+  await runtime.dispose()
   if (root) await rm(root, { recursive: true, force: true })
 })
 
@@ -24,18 +62,18 @@ const toolResult = { role: "tool" as const, toolCallId: toolCall.id, content: "�
 
 test("只发送文本增量，避免结束事件重复输出全文", () => {
   const base = { type: "message_update" as const, runId }
-  assert.deepEqual(session.toSessionUpdate({ ...base, event: { type: "text_delta", contentIndex: 0, delta: "你好" } }), {
+  assert.deepEqual(emit({ ...base, event: { type: "text_delta", contentIndex: 0, delta: "你好" } }), {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "你好" },
   })
-  assert.equal(session.toSessionUpdate({ ...base, event: { type: "text_end", contentIndex: 0, content: "你好" } }), undefined)
-  assert.equal(session.toSessionUpdate({ type: "run_start", runId }), undefined)
+  assert.equal(emit({ ...base, event: { type: "text_end", contentIndex: 0, content: "你好" } }), undefined)
+  assert.equal(emit({ type: "run_start", runId }), undefined)
 })
 
 test("工具开始和完成使用同一个调用 ID，新文件保留 null", () => {
   const path = "/project/a.txt"
   const info = { title: "Write a.txt", kind: "edit" as const, locations: [{ path }] }
-  assert.deepEqual(session.toSessionUpdate({ type: "tool_execute_start", runId, toolCall, info }), {
+  assert.deepEqual(emit({ type: "tool_execute_start", runId, toolCall, info }), {
     sessionUpdate: "tool_call",
     toolCallId: toolCall.id,
     ...info,
@@ -43,7 +81,7 @@ test("工具开始和完成使用同一个调用 ID，新文件保留 null", () 
     rawInput: toolCall.arguments,
   })
   const diff = { path, oldText: null, newText: "正文" }
-  const update = session.toSessionUpdate({
+  const update = emit({
     type: "tool_execute_end",
     runId,
     toolCall,
@@ -61,7 +99,7 @@ test("工具开始和完成使用同一个调用 ID，新文件保留 null", () 
 
 test("工具失败时将错误作为可展示的文本发送", () => {
   const failed = { ...toolResult, isError: true, content: "拒绝执行" }
-  assert.deepEqual(session.toSessionUpdate({ type: "tool_execute_end", runId, toolCall, toolResult: failed }), {
+  assert.deepEqual(emit({ type: "tool_execute_end", runId, toolCall, toolResult: failed }), {
     sessionUpdate: "tool_call_update",
     toolCallId: toolCall.id,
     status: "failed",

@@ -14,10 +14,6 @@ import type { Static, TSchema } from "@sinclair/typebox"
 export type MessageUpdateEvent = Extract<StreamEvent, { type: `text_${string}` | `toolcall_${string}` }>
 
 export type LoopEvent =
-  // agent run
-  | { type: "run_start" }
-  | ({ type: "run_end" } & RunResult)
-
   // agent turn
   | { type: "turn_start" }
   | { type: "turn_end"; assistantMessage: AssistantMessage; toolResults: ToolResult[] }
@@ -71,6 +67,11 @@ export type AgentOptions = {
   maxTurns?: number
 } & StreamConfig
 
+export type RunContext = LoopContext & {
+  model: Model
+  options: AgentOptions
+}
+
 export type RunResult =
   | { finishReason: "completed" }
   | { finishReason: "maxTurns" }
@@ -84,12 +85,12 @@ export type AgentConfig = {
   options: AgentOptions
 }
 
-export type AgentEvent = (LoopEvent & { runId: string }) | { type: "config_update"; config: AgentConfig }
+export type AgentRunEvent =
+  | { type: "run_start"; runId: string }
+  | ({ type: "run_end"; runId: string } & RunResult)
+  | (LoopEvent & { runId: string })
 
-export type CurrentRun = {
-  id: string
-  abortController: AbortController
-}
+export type AgentEvent = AgentRunEvent | { type: "config_update"; config: AgentConfig }
 
 export type ToolPermission = "allow" | "reject"
 

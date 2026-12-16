@@ -1,4 +1,4 @@
-import { AgentRuntime, loadConfig } from "@nelvo/runtime"
+import { AgentRuntime, loadConfig, type RuntimeEvent, type RuntimeRun, type RuntimeRunEvent } from "@nelvo/runtime"
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -58,6 +58,48 @@ test("AgentRuntime 取消后可再次执行，取消订阅后不再收到事件"
   assert.equal(starts, 1)
   await runtime.dispose()
   await assert.rejects(runtime.prompt("已销毁"), /disposed/i)
+})
+
+test("RuntimeRun 取消仅结束本次事件流，并发启动失败不影响原运行", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "nelvo-runtime-run-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const runtime = await AgentRuntime.create(root, root, {
+    model: { id: "test-model", provider: "openai" },
+  })
+  t.after(() => runtime.dispose())
+  const global: RuntimeEvent[] = []
+  const subscription = runtime.events$.subscribe((event) => global.push(event))
+  const first: RuntimeRun = runtime.createRun("第一轮")
+  const blocked = runtime.createRun("并发")
+  const events: RuntimeRunEvent[] = []
+  let failure: unknown
+  const refused = blocked.events$.subscribe({
+    error(error) {
+      failure = error
+    },
+  })
+  const local = first.events$.subscribe((event) => events.push(event))
+  assert.equal(global.length, 0)
+  const running = first.start()
+  const rejected = blocked.start()
+  first.cancel()
+  await assert.rejects(rejected, /already running/i)
+  assert.ok(failure instanceof Error)
+  assert.match(failure.message, /already running/i)
+  assert.ok(refused.closed)
+  assert.deepEqual(await running, { finishReason: "cancelled" })
+  assert.ok(local.closed)
+  assert.deepEqual(events, global)
+  assert.deepEqual(events[0], { type: "run_start", runId: first.id })
+  assert.deepEqual(events.at(-1), { type: "run_end", runId: first.id, finishReason: "cancelled" })
+  const next = runtime.createRun("下一轮")
+  assert.notEqual(next.id, first.id)
+  const retry = next.start()
+  next.cancel()
+  await retry
+  assert.equal(subscription.closed, false)
+  assert.ok(events.every((event) => event.runId === first.id))
+  assert.deepEqual(global.at(-1), { type: "run_end", runId: next.id, finishReason: "cancelled" })
 })
 
 test("首次加载创建配置目录和模板，后续读取用户配置", async (t) => {
@@ -168,7 +210,7 @@ function mockWriteCall(t: TestContext, args: { path: string; content: string }) 
   return requests
 }
 
-test("AgentRuntime 仅在工具结束事件中提供文件变更，旧内容不进入模型请求", async (t) => {
+test("RuntimeRun 和全局流提供一致的工具信息与文件变更，旧内容不进入模型请求", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nelvo-file-event-"))
   t.after(() => rm(root, { recursive: true, force: true }))
   const args = { path: "example.txt", content: "新内容" }
@@ -180,12 +222,22 @@ test("AgentRuntime 仅在工具结束事件中提供文件变更，旧内容不�
   })
   t.after(() => runtime.dispose())
   const results: unknown[] = []
+  const global: RuntimeEvent[] = []
   runtime.events$.subscribe((event) => {
+    global.push(event)
     if (event.type === "tool_execute_end") {
       results.push({ data: event.data, inMessage: "data" in event.toolResult })
     }
   })
-  assert.equal((await runtime.prompt("写入")).finishReason, "completed")
+  const run = runtime.createRun("写入")
+  const local: RuntimeRunEvent[] = []
+  const subscription = run.events$.subscribe((event) => local.push(event))
+  assert.equal((await run.start()).finishReason, "completed")
+  assert.ok(subscription.closed)
+  assert.deepEqual(local, global)
+  const start = local.find((event) => event.type === "tool_execute_start")
+  assert.equal(start?.info.kind, "edit")
+  assert.equal(start?.info.locations?.[0]?.path, file)
   assert.deepEqual(results, [{
     data: {
       type: "file",

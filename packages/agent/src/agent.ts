@@ -1,9 +1,8 @@
 import type { Message } from "@nelvo/llm"
-import { randomUUID } from "node:crypto"
 import { ignoreElements, lastValueFrom, Subject } from "rxjs"
 import { AgentConfigBuilder } from "./agent-config.ts"
-import { runAgentLoop } from "./agent-loop.ts"
-import type { AgentConfig, AgentEvent, AgentHost, CurrentRun, LoopContext, LoopEvent, RunResult } from "./types.ts"
+import { AgentRun } from "./run.ts"
+import type { AgentConfig, AgentEvent, AgentHost, AgentRunEvent, RunContext, RunResult } from "./types.ts"
 
 export class Agent {
   private readonly messages: Message[]
@@ -11,7 +10,7 @@ export class Agent {
   private readonly eventSubject = new Subject<AgentEvent>()
   readonly events$ = this.eventSubject.asObservable()
   private _config: AgentConfig
-  private currentRun?: CurrentRun
+  private currentRun?: AgentRun
   private disposal?: Promise<void>
 
   constructor(config: AgentConfig, initialMessages: Message[] = [], host: AgentHost = {}) {
@@ -20,69 +19,34 @@ export class Agent {
     this.host = { ...host }
   }
 
+  createRun(prompt: string): AgentRun {
+    return new AgentRun(
+      prompt,
+      (run) => this.acquireRun(run),
+      (event) => this.handleRunEvent(event),
+      (run) => this.releaseRun(run),
+    )
+  }
+
   async prompt(prompt: string): Promise<RunResult> {
+    return this.createRun(prompt).start()
+  }
+
+  cancel() {
+    this.currentRun?.cancel()
+  }
+
+  dispose(): Promise<void> {
     if (this.disposal) {
-      throw new Error("Agent is disposed.")
+      return this.disposal
     }
-    if (this.currentRun !== undefined) {
-      throw new Error("Agent is already running.")
+    this.disposal = lastValueFrom(this.events$.pipe(ignoreElements()), { defaultValue: undefined })
+    if (this.currentRun) {
+      this.cancel()
+    } else {
+      this.eventSubject.complete()
     }
-    // Agent is not running, initialize it
-    this.initCurrentRun()
-
-    const context: LoopContext = {
-      systemPrompt: this._config.systemPrompt,
-      messages: [...this.messages],
-      tools: [...this._config.tools],
-      host: this.host,
-    }
-    const userMessage = {
-      role: "user" as const,
-      id: randomUUID() as string,
-      content: prompt,
-    }
-    try {
-      return await runAgentLoop(
-        userMessage,
-        this._config.model,
-        context,
-        (event) => this.handleLoopEvent(event, this.currentRun!.id),
-        this._config.options,
-        this.currentRun!.abortController.signal,
-      )
-    } finally {
-      this.clearCurrentRun()
-      if (this.disposal) {
-        this.eventSubject.complete()
-      }
-    }
-  }
-
-  private handleLoopEvent(event: LoopEvent, runId: string) {
-    if (event.type === "message_end") {
-      this.messages.push(event.message)
-    }
-    this.eventSubject.next({ ...event, runId })
-  }
-
-  private initCurrentRun() {
-    this.currentRun = {
-      id: randomUUID(),
-      abortController: new AbortController(),
-    }
-  }
-
-  private clearCurrentRun() {
-    this.currentRun = undefined
-  }
-
-  get config(): AgentConfig {
-    return {
-      ...this._config,
-      model: structuredClone(this._config.model),
-      options: structuredClone(this._config.options),
-      tools: [...this._config.tools],
-    }
+    return this.disposal
   }
 
   configure(): AgentConfigBuilder {
@@ -102,20 +66,52 @@ export class Agent {
     })
   }
 
-  cancel() {
-    this.currentRun?.abortController.abort()
+  get config(): AgentConfig {
+    return {
+      ...this._config,
+      model: structuredClone(this._config.model),
+      options: structuredClone(this._config.options),
+      tools: [...this._config.tools],
+    }
   }
 
-  dispose(): Promise<void> {
+  private acquireRun(run: AgentRun): RunContext {
     if (this.disposal) {
-      return this.disposal
+      throw new Error("Agent is disposed.")
     }
-    this.disposal = lastValueFrom(this.events$.pipe(ignoreElements()), { defaultValue: undefined })
+
     if (this.currentRun) {
-      this.cancel()
-    } else {
+      throw new Error("Agent is already running.")
+    }
+
+    const context: RunContext = {
+      model: this._config.model,
+      options: this._config.options,
+      systemPrompt: this._config.systemPrompt,
+      messages: [...this.messages],
+      tools: [...this._config.tools],
+      host: this.host,
+    }
+
+    this.currentRun = run
+    return context
+  }
+
+  private handleRunEvent(event: AgentRunEvent) {
+    if (event.type === "message_end") {
+      this.messages.push(event.message)
+    }
+    this.eventSubject.next(event)
+  }
+
+  private releaseRun(run: AgentRun) {
+    if (this.currentRun !== run) {
+      return
+    }
+
+    this.currentRun = undefined
+    if (this.disposal) {
       this.eventSubject.complete()
     }
-    return this.disposal
   }
 }

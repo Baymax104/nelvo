@@ -1,12 +1,13 @@
 import {
   Agent,
   type AgentConfig,
-  type AgentEvent,
   type AgentHost,
   type AgentOptions,
+  type AgentRunEvent,
   type RunResult,
 } from "@nelvo/agent"
 import { Value } from "@sinclair/typebox/value"
+import { map, share, type Observable } from "rxjs"
 import { getModel } from "./models.ts"
 import { loadSkills } from "./skills.ts"
 import { buildSystemPrompt } from "./system-prompt.ts"
@@ -17,10 +18,11 @@ import {
   type Config,
   type RuntimeContext,
   type RuntimeEvent,
+  type RuntimeRun,
+  type RuntimeRunEvent,
   type RuntimeTool,
   type RuntimeToolInfo,
 } from "./types.ts"
-import { map, type Observable, share } from "rxjs"
 
 export class AgentRuntime {
   private readonly agent: Agent
@@ -31,8 +33,8 @@ export class AgentRuntime {
     this.agent = agent
     this.tools = tools
     this.events$ = agent.events$.pipe(
-      map(event => this.toRuntimeEvent(event)),
-      share()
+      map((event) => ("runId" in event ? this.toRuntimeRunEvent(event) : event)),
+      share(),
     )
   }
 
@@ -56,6 +58,19 @@ export class AgentRuntime {
     return new AgentRuntime(new Agent(agentConfig, [], host), tools)
   }
 
+  createRun(prompt: string): RuntimeRun {
+    const run = this.agent.createRun(prompt)
+    return {
+      id: run.id,
+      events$: run.events$.pipe(
+        map((event) => this.toRuntimeRunEvent(event)),
+        share(),
+      ),
+      start: () => run.start(),
+      cancel: () => run.cancel(),
+    }
+  }
+
   prompt(prompt: string): Promise<RunResult> {
     return this.agent.prompt(prompt)
   }
@@ -68,7 +83,7 @@ export class AgentRuntime {
     return this.agent.dispose()
   }
 
-  private toRuntimeEvent(event: AgentEvent): RuntimeEvent {
+  private toRuntimeRunEvent(event: AgentRunEvent): RuntimeRunEvent {
     switch (event.type) {
       case "tool_execute_start": {
         // inject tool runtime info into tool_execute_start event

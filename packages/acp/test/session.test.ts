@@ -1,23 +1,34 @@
+import { AgentRuntime } from "@nelvo/runtime"
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
+import { test, type TestContext } from "node:test"
+import { AcpHost, type AcpClient } from "../src/host.ts"
 import { AcpAgent } from "../src/agent.ts"
 import { AcpSession } from "../src/session.ts"
+
+const client = {
+  async notify() {},
+  async request(): Promise<never> {
+    throw new Error("Unexpected request")
+  },
+}
 
 test("AcpAgent 只注册成功创建的会话，重复关闭只释放一次", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "nelvo-agent-"))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const agent = new AcpAgent(join(cwd, "config"))
+  const create = t.mock.method(AcpSession, "create")
   const dispose = t.mock.method(AcpSession.prototype, "dispose")
-  await assert.rejects(agent.newSession({ cwd: ".", mcpServers: [] }))
-  const first = await agent.newSession({ cwd, mcpServers: [] })
-  const second = await agent.newSession({ cwd, mcpServers: [] })
+  await assert.rejects(agent.newSession({ cwd: ".", mcpServers: [] }, client))
+  const first = await agent.newSession({ cwd, mcpServers: [] }, client)
+  const second = await agent.newSession({ cwd, mcpServers: [] }, client)
+  assert.strictEqual(create.mock.calls[1]?.arguments[2], client)
   assert.notEqual(first.sessionId, second.sessionId)
   await Promise.all([agent.dispose(), agent.dispose()])
   assert.equal(dispose.mock.callCount(), 2)
-  await assert.rejects(agent.newSession({ cwd, mcpServers: [] }))
+  await assert.rejects(agent.newSession({ cwd, mcpServers: [] }, client))
 })
 
 test("关闭 AcpAgent 时等待正在创建的会话释放，且不返回失效 ID", async (t) => {
@@ -25,7 +36,7 @@ test("关闭 AcpAgent 时等待正在创建的会话释放，且不返回失效 
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const agent = new AcpAgent(join(cwd, "config"))
   const dispose = t.mock.method(AcpSession.prototype, "dispose")
-  const creating = assert.rejects(agent.newSession({ cwd, mcpServers: [] }))
+  const creating = assert.rejects(agent.newSession({ cwd, mcpServers: [] }, client))
   await agent.dispose()
   assert.equal(dispose.mock.callCount(), 1)
   await creating
@@ -35,7 +46,7 @@ test("会话创建失败由原请求报告，不导致并发关闭失败", async
   const cwd = await mkdtemp(join(tmpdir(), "nelvo-closing-error-"))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const agent = new AcpAgent(cwd)
-  const creating = assert.rejects(agent.newSession({ cwd: join(cwd, "missing"), mcpServers: [] }))
+  const creating = assert.rejects(agent.newSession({ cwd: join(cwd, "missing"), mcpServers: [] }, client))
   await agent.dispose()
   await creating
 })
@@ -46,55 +57,131 @@ test("相同工作目录的会话独立创建和释放", async (t) => {
   const configDir = join(root, "config")
   const cwd = join(root, "workspace")
   await mkdir(cwd)
-  const first = await AcpSession.create(cwd, configDir)
-  const second = await AcpSession.create(cwd, configDir)
+  const createRuntime = t.mock.method(AgentRuntime, "create")
+  const first = await AcpSession.create(cwd, configDir, client)
+  const second = await AcpSession.create(cwd, configDir, client)
   try {
+    const host = createRuntime.mock.calls[0]?.arguments[3]
+    assert.ok(host instanceof AcpHost)
+    assert.equal(host.sessionId, first.id)
     assert.ok(first.id)
     assert.notEqual(first.id, second.id)
-    assert.notEqual(first.runtime, second.runtime)
-    const firstSubscription = first.notifications$.subscribe()
-    const subscription = second.notifications$.subscribe()
     await first.dispose()
-    assert.ok(firstSubscription.closed)
-    assert.ok(first.notifications$.subscribe().closed)
-    assert.equal(subscription.closed, false)
-    subscription.unsubscribe()
+    await assert.rejects(first.prompt([{ type: "text", text: "已关闭" }]), /disposed/i)
     assert.match(await readFile(join(configDir, "config.toml"), "utf8"), /\[model\]/)
   } finally {
     await Promise.all([first.dispose(), second.dispose()])
   }
 })
 
-test("会话通知携带自身 ID，多个订阅共享转换结果且不重放历史", async (t) => {
+async function createTextSession(t: TestContext, parts: string[], client: AcpClient) {
   const cwd = await mkdtemp(join(tmpdir(), "nelvo-session-prompt-"))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   await writeFile(join(cwd, "config.toml"), '[model]\nid = "custom-model"\nprovider = "deepseek"\napiKey = "test"\n')
-  const session = await AcpSession.create(cwd, cwd)
+  const session = await AcpSession.create(cwd, cwd, client)
   t.after(() => session.dispose())
   t.mock.method(globalThis, "fetch", async () => {
-    const chunk = { id: "reply", choices: [{ index: 0, finish_reason: "stop", delta: { content: "你好" } }] }
-    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+    const chunks = parts.map((content, index) => {
+      const finish_reason = index === parts.length - 1 ? "stop" : null
+      return JSON.stringify({ id: "reply", choices: [{ index: 0, finish_reason, delta: { content } }] })
+    })
+    return new Response(`data: ${chunks.join("\n\ndata: ")}\n\ndata: [DONE]\n\n`, {
       headers: { "content-type": "text/event-stream" },
     })
   })
-  const first: unknown[] = []
-  const second: unknown[] = []
-  const subscription = session.notifications$.subscribe((notification) => first.push(notification))
-  await session.runtime.prompt("第一次")
-  session.notifications$.subscribe((notification) => second.push(notification))
-  assert.deepEqual(second, [])
-  await session.runtime.prompt("第二次")
-  const expected = {
-    sessionId: session.id,
-    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "你好" } },
+  return session
+}
+
+test("会话自动转发多轮文本增量，每条只发送一次", async (t) => {
+  const calls: unknown[] = []
+  const session = await createTextSession(t, ["甲", "乙"], {
+    ...client,
+    async notify(method: string, params: unknown) {
+      calls.push([method, params])
+    },
+  })
+  await session.prompt([{ type: "text", text: "第一轮" }])
+  await session.prompt([{ type: "text", text: "第二轮" }])
+  assert.deepEqual(
+    calls,
+    ["甲", "乙", "甲", "乙"].map((text) => [
+      "session/update",
+      { sessionId: session.id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
+    ]),
+  )
+})
+
+test("通知失败只终止当前 Run，同一会话可以重试并正常释放", async (t) => {
+  const cause = new Error("连接已断开")
+  let calls = 0
+  const session = await createTextSession(t, ["甲"], {
+    ...client,
+    async notify() {
+      if (++calls === 1) throw cause
+    },
+  })
+  const prompt = [{ type: "text" as const, text: "开始" }]
+  await assert.rejects(session.prompt(prompt), { message: "Failed to send session updates.", cause })
+  assert.deepEqual(await session.prompt(prompt), { stopReason: "end_turn" })
+  assert.equal(calls, 2)
+})
+
+test("通知收尾期间拒绝并发请求，prompt 和释放都等待通知完成", { timeout: 5000 }, async (t) => {
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let started!: () => void
+  const sending = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const session = await createTextSession(t, ["甲"], {
+    ...client,
+    notify() {
+      started()
+      return pending
+    },
+  })
+  const prompt = [{ type: "text" as const, text: "开始" }]
+  let completed = false
+  let disposed = false
+  try {
+    const result = session.prompt(prompt).then(() => {
+      completed = true
+    })
+    await sending
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(completed, false)
+    await assert.rejects(session.prompt(prompt), /already running/i)
+    const closing = session.dispose().then(() => {
+      disposed = true
+    })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(disposed, false)
+    release()
+    await Promise.all([result, closing])
+  } finally {
+    release()
   }
-  assert.deepEqual(first, [expected, expected])
-  assert.deepEqual(second, [expected])
-  assert.strictEqual(first[1], second[0])
-  subscription.unsubscribe()
-  await session.runtime.prompt("第三次")
-  assert.equal(first.length, 2)
-  assert.deepEqual(second, [expected, expected])
+})
+
+test("两个 Host 共享 Client 时分别绑定自己的会话 ID", async () => {
+  const calls: unknown[] = []
+  const shared = {
+    ...client,
+    async notify(method: string, params: unknown) {
+      calls.push([method, params])
+    },
+  }
+  const first = new AcpHost(shared, "first")
+  const second = new AcpHost(shared, "second")
+  const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "你好" } } as const
+  await first.notify(update)
+  await second.notify(update)
+  assert.deepEqual(calls, [
+    ["session/update", { sessionId: "first", update }],
+    ["session/update", { sessionId: "second", update }],
+  ])
 })
 
 test("无效工作目录在创建配置文件前被拒绝", async (t) => {
@@ -104,7 +191,7 @@ test("无效工作目录在创建配置文件前被拒绝", async (t) => {
   const file = join(root, "file.txt")
   await writeFile(file, "")
   for (const cwd of [".", join(root, "missing"), file]) {
-    await assert.rejects(AcpSession.create(cwd, configDir))
+    await assert.rejects(AcpSession.create(cwd, configDir, client))
   }
   await assert.rejects(readFile(join(configDir, "config.toml")), { code: "ENOENT" })
 })

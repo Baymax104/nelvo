@@ -1,5 +1,6 @@
 import * as acp from "@agentclientprotocol/sdk"
 import pkg from "../package.json" with { type: "json" }
+import type { AcpClient } from "./host.ts"
 import { AcpSession } from "./session.ts"
 
 export class AcpAgent {
@@ -26,11 +27,11 @@ export class AcpAgent {
     }
   }
 
-  async newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse> {
+  async newSession(params: acp.NewSessionRequest, client: AcpClient): Promise<acp.NewSessionResponse> {
     if (this.disposal) {
       throw new Error("Agent is disposed.")
     }
-    const creating = AcpSession.create(params.cwd, this.configDir)
+    const creating = AcpSession.create(params.cwd, this.configDir, client)
     this.pendingSessions.add(creating)
 
     try {
@@ -43,6 +44,18 @@ export class AcpAgent {
     } finally {
       this.pendingSessions.delete(creating)
     }
+  }
+
+  async prompt({ sessionId, prompt }: acp.PromptRequest): Promise<acp.PromptResponse> {
+    const session = this.sessions.get(sessionId)
+    if (!session) {
+      throw acp.RequestError.sessionNotFound(sessionId)
+    }
+    return session.prompt(prompt)
+  }
+
+  cancel({ sessionId }: acp.CancelNotification) {
+    this.sessions.get(sessionId)?.cancel()
   }
 
   dispose(): Promise<void> {

@@ -44,7 +44,6 @@ test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历
     { apiKey: "test" },
   )
   assert.deepEqual(result, { finishReason: "completed" })
-  assert.deepEqual(events.at(-1), { type: "run_end", ...result })
   assert.deepEqual(context.messages, [])
   assert.deepEqual(requests[0]?.messages, [
     { role: "system", content: "助手" },
@@ -53,7 +52,6 @@ test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历
   assert.deepEqual(
     events.map((event) => event.type),
     [
-      "run_start",
       "message_start",
       "message_end",
       "turn_start",
@@ -63,7 +61,6 @@ test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历
       "message_update",
       "message_end",
       "turn_end",
-      "run_end",
     ],
   )
   assert.deepEqual(
@@ -315,11 +312,7 @@ test("全部并行工具可同时开始，结果消息仍按调用顺序排列",
     ["first", "second"],
   )
   assert.equal(result.finishReason, "maxTurns")
-  assert.deepEqual(
-    events.filter((event) => event.type === "run_end"),
-    [{ type: "run_end", ...result }],
-  )
-  assert.equal(events.at(-1)?.type, "run_end")
+  assert.equal(events.at(-1)?.type, "turn_end")
 })
 
 test("同一批包含串行工具时，所有调用依次等待执行完成", async (t) => {
@@ -366,15 +359,13 @@ for (const executeMode of ["parallel", "sequential"] as const) {
       user,
       model,
       { systemPrompt: "", messages: [], tools: [tool] },
-      (event) => {
-        if (event.type === "run_end") order.push(event.type)
-      },
+      () => {},
       { apiKey: "test" },
       controller.signal,
     )
     assert.equal(signals.length, 2)
     for (const signal of signals) assert.equal(signal, controller.signal)
-    assert.deepEqual(order, ["cleanup", "cleanup", "run_end"])
+    assert.deepEqual(order, ["cleanup", "cleanup"])
     assert.deepEqual(result, { finishReason: "cancelled" })
     assert.equal(requests.length, 1)
   })
@@ -397,10 +388,7 @@ test("预先取消的 Run 不请求模型也不重试", async (t) => {
   )
   assert.equal(requests.length, 0)
   assert.deepEqual(result, { finishReason: "cancelled" })
-  assert.deepEqual(
-    events.filter((e) => e.type === "run_end" || e.type === "turn_retry"),
-    [{ type: "run_end", ...result }],
-  )
+  assert.equal(events.some((event) => event.type === "turn_retry"), false)
 })
 
 for (const maxTurns of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
@@ -422,7 +410,7 @@ for (const maxTurns of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
     )
     assert.equal(result.finishReason, "error")
     assert.match(result.error.message, /Max Turns/)
-    assert.deepEqual(events, [{ type: "run_start" }, { type: "run_end", ...result }])
+    assert.deepEqual(events, [])
   })
 }
 
@@ -449,7 +437,7 @@ test("模型失败后使用相同历史重试，成功后正常完成", async (t
   assert.equal(events.filter((event) => event.type === "message_end" && event.message.role === "assistant").length, 1)
 })
 
-test("连续失败最多重试五次，最后只发送一次带错误的 run_end", async (t) => {
+test("连续失败最多重试五次，返回最后一次错误", async (t) => {
   const { model, requests } = await createModelServer(t, () => ({
     finishReason: "length",
   }))
@@ -470,11 +458,6 @@ test("连续失败最多重试五次，最后只发送一次带错误的 run_end
     events.filter((event) => event.type === "turn_retry").map((event) => event.retry),
     [1, 2, 3, 4, 5],
   )
-  assert.deepEqual(
-    events.filter((event) => event.type === "run_end"),
-    [{ type: "run_end", ...result }],
-  )
-  assert.equal(events.at(-1)?.type, "run_end")
 })
 
 test("成功完成工具轮次后重置重试次数", async (t) => {

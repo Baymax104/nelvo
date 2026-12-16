@@ -4,6 +4,8 @@ import type { AcpAgent } from "./agent.ts"
 export function createAcp(agent: AcpAgent) {
   return acp
     .agent({ name: "nelvo" })
-    .onRequest("initialize", (context) => agent.initialize(context.params))
-    .onRequest("session/new", (context) => agent.newSession(context.params))
+    .onRequest("initialize", ({ params }) => agent.initialize(params))
+    .onRequest("session/new", ({ params, client }) => agent.newSession(params, client))
+    .onRequest("session/prompt", ({ params }) => agent.prompt(params))
+    .onNotification("session/cancel", ({ params }) => agent.cancel(params))
 }

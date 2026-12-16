@@ -1,5 +1,6 @@
-import type { AgentEvent, AgentOptions, AgentTool } from "@nelvo/agent"
+import type { AgentEvent, AgentOptions, AgentTool, RunResult } from "@nelvo/agent"
 import { type Static, type TSchema, Type } from "@sinclair/typebox"
+import type { Observable } from "rxjs"
 import { FileToolDataSchema } from "./utils/file-changes.ts"
 
 export const ConfigSchema = Type.Object(
@@ -88,3 +89,12 @@ export type RuntimeEvent =
   | Exclude<AgentEvent, { type: "tool_execute_start" | "tool_execute_end" }>
   | (Extract<AgentEvent, { type: "tool_execute_start" }> & { info: RuntimeToolInfo })
   | (Omit<Extract<AgentEvent, { type: "tool_execute_end" }>, "data"> & { data?: RuntimeToolData })
+
+export type RuntimeRunEvent = Extract<RuntimeEvent, { runId: string }>
+
+export type RuntimeRun = {
+  readonly id: string
+  readonly events$: Observable<RuntimeRunEvent>
+  start(): Promise<RunResult>
+  cancel(): void
+}

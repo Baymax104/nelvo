@@ -2,18 +2,46 @@ import { PROTOCOL_VERSION } from "@agentclientprotocol/sdk"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-test("stdio 拒绝无效工作目录，允许携带 MCP 配置创建独立会话", async (t) => {
+test("stdio 拒绝无效工作目录，携带 MCP 配置创建独立会话并验证通知顺序与取消", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "nelvo-stdio-"))
   t.after(() => rm(cwd, { recursive: true, force: true }))
+  const mockModel = `
+    let count = 0
+    globalThis.fetch = async (_, { signal }) => {
+      const wait = ++count === 2
+      const body = new ReadableStream({
+        start(controller) {
+          const send = text => controller.enqueue(new TextEncoder().encode("data: " + text + "\\n\\n"))
+          if (count === 4) {
+            const args = JSON.stringify({ path: "cancelled.txt", content: "test" })
+            const call = { index: 0, id: "write-1", type: "function", function: { name: "write", arguments: args } }
+            send(JSON.stringify({ id: "reply", choices: [{ index: 0, finish_reason: "tool_calls", delta: { tool_calls: [call] } }] }))
+          } else {
+            for (const content of wait ? ["等待"] : ["甲", "乙"]) {
+              send(JSON.stringify({ id: "reply", choices: [{ index: 0, finish_reason: content === "乙" ? "stop" : null, delta: { content } }] }))
+            }
+          }
+          if (wait) {
+            signal.addEventListener("abort", () => controller.error(signal.reason), {once:true})
+          } else {
+            send("[DONE]")
+            controller.close()
+          }
+        }
+      })
+      return new Response(body,{headers:{"content-type":"text/event-stream"}})
+    }
+  `
+  const preload = "data:text/javascript;base64," + Buffer.from(mockModel).toString("base64")
   const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url))
-  const child = spawn(process.execPath, ["--experimental-strip-types", entry], {
+  const child = spawn(process.execPath, ["--experimental-strip-types", "--import", preload, entry], {
     env: { ...process.env, HOME: cwd, USERPROFILE: cwd },
     timeout: 10000,
     windowsHide: true,
@@ -44,6 +72,11 @@ test("stdio 拒绝无效工作目录，允许携带 MCP 配置创建独立会话
       assert.equal(response.error?.code, -32602, JSON.stringify(response))
     }
     const first = await request("session/new", { cwd, mcpServers: [] })
+    assert.match(await readFile(join(cwd, ".nelvo", "config.toml"), "utf8"), /\[model\]/)
+    await writeFile(
+      join(cwd, ".nelvo", "config.toml"),
+      '[model]\nid = "custom-model"\nprovider = "deepseek"\napiKey = "test"\n',
+    )
     const second = await request("session/new", {
       cwd,
       mcpServers: [{ name: "local", command: "nelvo-test-mcp", args: [], env: [] }],
@@ -52,7 +85,58 @@ test("stdio 拒绝无效工作目录，允许携带 MCP 配置创建独立会话
     assert.ok(first.result?.sessionId)
     assert.ok(second.result?.sessionId)
     assert.notEqual(first.result.sessionId, second.result.sessionId)
-    assert.match(await readFile(join(cwd, ".nelvo", "config.toml"), "utf8"), /\[model\]/)
+    const sessionId = second.result.sessionId
+    const prompt = [{ type: "text", text: "开始" }]
+    const unknown = await request("session/prompt", { sessionId: "missing", prompt })
+    assert.ok(unknown.error)
+    for (const invalid of [[], [{ type: "text", text: "  " }], [...prompt, { type: "image", mimeType: "image/png", data: "YQ==" }]]) {
+      const response = await request("session/prompt", { sessionId, prompt: invalid })
+      assert.equal(response.error?.code, -32602)
+    }
+    for (const cancel of [false, true, false]) {
+      child.stdin.write(
+        JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "session/prompt", params: { sessionId, prompt } }) + "\n",
+      )
+      for (const text of cancel ? ["等待"] : ["甲", "乙"]) {
+        const line = await lines.next()
+        assert.ok(!line.done, stderr)
+        const notification = JSON.parse(line.value)
+        assert.equal(notification.method, "session/update", line.value)
+        assert.equal(notification.params.sessionId, sessionId)
+        assert.equal(notification.params.update.content.text, text)
+      }
+      if (cancel)
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }) + "\n")
+      const line = await lines.next()
+      assert.ok(!line.done, stderr)
+      const response = JSON.parse(line.value)
+      assert.equal(response.id, id)
+      assert.equal(response.result?.stopReason, cancel ? "cancelled" : "end_turn", line.value)
+    }
+    child.stdin.write(
+      JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "session/prompt", params: { sessionId, prompt } }) + "\n",
+    )
+    async function receive() {
+      const line = await lines.next()
+      assert.ok(!line.done, stderr || "等待权限期间连接提前关闭")
+      return JSON.parse(line.value)
+    }
+    const start = await receive()
+    assert.equal(start.params?.update?.sessionUpdate, "tool_call", JSON.stringify(start))
+    const permission = await receive()
+    assert.equal(permission.method, "session/request_permission", JSON.stringify(permission))
+    assert.equal(permission.params.sessionId, sessionId)
+    assert.equal(permission.params.toolCall.toolCallId, start.params.update.toolCallId)
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }) + "\n")
+    const cancellation = await receive()
+    assert.equal(cancellation.method, "$/cancel_request")
+    assert.equal(cancellation.params.requestId, permission.id)
+    const end = await receive()
+    assert.equal(end.params?.update?.status, "failed", JSON.stringify(end))
+    const response = await receive()
+    assert.equal(response.id, id)
+    assert.equal(response.result?.stopReason, "cancelled")
+    await assert.rejects(readFile(join(cwd, "cancelled.txt")), { code: "ENOENT" })
   } finally {
     child.stdin.end()
     const [code] = await closed

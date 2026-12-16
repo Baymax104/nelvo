@@ -1,26 +1,22 @@
-import { RequestError, type SessionNotification, type SessionUpdate } from "@agentclientprotocol/sdk"
-import { AgentRuntime, loadConfig, requireDirectory, type RuntimeEvent } from "@nelvo/runtime"
+import { RequestError, type ContentBlock, type PromptResponse } from "@agentclientprotocol/sdk"
+import { AgentRuntime, loadConfig, requireDirectory } from "@nelvo/runtime"
 import { randomUUID } from "node:crypto"
 import { isAbsolute, join } from "node:path"
-import { filter, map, share, type Observable } from "rxjs"
-
+import { AcpHost, type AcpClient } from "./host.ts"
+import { AcpRun } from "./run.ts"
 
 export class AcpSession {
-  readonly id = randomUUID()
-  readonly runtime: AgentRuntime
-  readonly notifications$: Observable<SessionNotification>
+  private readonly host: AcpHost
+  private readonly runtime: AgentRuntime
+  private currentRun?: AcpRun
+  private disposal?: Promise<void>
 
-  private constructor(runtime: AgentRuntime) {
+  private constructor(runtime: AgentRuntime, host: AcpHost) {
     this.runtime = runtime
-    this.notifications$ = runtime.events$.pipe(
-      map(event => this.toSessionUpdate(event)),
-      filter(it => it !== undefined),
-      map(update => ({sessionId: this.id, update})),
-      share()
-    )
+    this.host = host
   }
 
-  static async create(cwd: string, configDir: string): Promise<AcpSession> {
+  static async create(cwd: string, configDir: string, client: AcpClient): Promise<AcpSession> {
     if (!isAbsolute(cwd)) {
       throw RequestError.invalidParams(undefined, "Session cwd must be an absolute path.")
     }
@@ -29,70 +25,48 @@ export class AcpSession {
       throw RequestError.invalidParams(undefined, "Session cwd must be an accessible directory.")
     })
     const config = await loadConfig(join(configDir, "config.toml"))
-    const runtime = await AgentRuntime.create(workDir, configDir, config)
-    return new AcpSession(runtime)
+    const host = new AcpHost(client, randomUUID())
+    const runtime = await AgentRuntime.create(workDir, configDir, config, host)
+    return new AcpSession(runtime, host)
   }
 
-
-  dispose(): Promise<void> {
-    return this.runtime.dispose()
+  get id(): string {
+    return this.host.sessionId
   }
 
-  toSessionUpdate(event: RuntimeEvent): SessionUpdate | undefined {
-    switch (event.type) {
-      case "message_update":
-        if (event.event.type !== "text_delta") {
-          return
-        }
-        return {
-          sessionUpdate: "agent_message_chunk",
-          content: {
-            type: "text",
-            text: event.event.delta,
-          },
-        }
+  async prompt(prompt: ContentBlock[]): Promise<PromptResponse> {
+    if (this.disposal) {
+      throw new Error("Session is disposed.")
+    }
 
-      case "tool_execute_start":
-        return {
-          sessionUpdate: "tool_call",
-          toolCallId: event.toolCall.id,
-          title: event.info.title,
-          kind: event.info.kind,
-          locations: event.info.locations,
-          status: "pending",
-          rawInput: event.toolCall.arguments,
-        }
+    if (this.currentRun) {
+      throw new Error("Session is already running.")
+    }
 
-      case "tool_execute_update":
-        return {
-          sessionUpdate: "tool_call_update",
-          toolCallId: event.toolCall.id,
-          status: "in_progress",
-        }
+    const run = AcpRun.start(this.runtime, this.host, prompt)
+    this.currentRun = run
 
-      case "tool_execute_end": {
-        const { toolResult, data } = event
-
-        return {
-          sessionUpdate: "tool_call_update",
-          toolCallId: event.toolCall.id,
-          status: toolResult.isError ? "failed" : "completed",
-          rawOutput: toolResult.content,
-          content:
-            !toolResult.isError && data?.type === "file"
-            ? [{ type: "diff", ...data.diff }]
-            : [
-              {
-                type: "content",
-                content: {
-                  type: "text",
-                  text: toolResult.content,
-                },
-              },
-            ],
-        }
-      }
+    try {
+      return await run.result
+    } finally {
+      this.currentRun = undefined
     }
   }
 
+  cancel(): void {
+    this.currentRun?.cancel()
+  }
+
+  async dispose(): Promise<void> {
+    return (this.disposal ??= this.close())
+  }
+
+  private async close(): Promise<void> {
+    const run = this.currentRun
+    if (run) {
+      run.cancel()
+      await Promise.allSettled([run.result])
+    }
+    await this.runtime.dispose()
+  }
 }
