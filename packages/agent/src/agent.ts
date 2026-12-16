@@ -1,6 +1,6 @@
 import type { Message } from "@nelvo/llm"
 import { ignoreElements, lastValueFrom, Subject } from "rxjs"
-import { AgentConfigBuilder } from "./agent-config.ts"
+import { AgentConfigBuilder } from "./config.ts"
 import { AgentRun } from "./run.ts"
 import type { AgentConfig, AgentEvent, AgentHost, AgentRunEvent, RunContext, RunResult } from "./types.ts"
 

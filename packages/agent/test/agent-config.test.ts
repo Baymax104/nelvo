@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { AgentConfigBuilder } from "../src/agent-config.ts"
+import { AgentConfigBuilder } from "../src/config.ts"
 import type { AgentConfig } from "../src/types.ts"
 import { deferred } from "../test-support/model-server.ts"
 

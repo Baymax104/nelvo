@@ -2,7 +2,7 @@ import type { HumanMessage, ToolResult } from "@nelvo/llm"
 import { Type } from "@sinclair/typebox"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { runAgentLoop } from "../src/agent-loop.ts"
+import { runAgentLoop } from "../src/loop.ts"
 import type { AgentTool, LoopContext, LoopEvent } from "../src/types.ts"
 import { createModelServer, deferred } from "../test-support/model-server.ts"
 

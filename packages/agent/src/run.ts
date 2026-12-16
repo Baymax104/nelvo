@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Subject } from "rxjs"
-import { runAgentLoop } from "./agent-loop.ts"
+import { runAgentLoop } from "./loop.ts"
 import type { AgentRunEvent, RunContext, RunResult } from "./types.ts"
 
 export class AgentRun {
