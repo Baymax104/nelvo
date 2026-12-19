@@ -1,24 +1,76 @@
-import type { Message } from "@nelvo/llm"
+import { createStream, MemoryAuthStorage, type Message, type StreamFunction } from "@nelvo/llm"
 import { Type } from "@sinclair/typebox"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { map } from "rxjs"
 import { Agent } from "../src/agent.ts"
 import type { AgentConfig, AgentEvent, AgentTool } from "../src/types.ts"
-import { createModelServer, deferred } from "../test-support/model-server.ts"
+import { createModelServer, deferred, testStream as stream } from "../test-support/model-server.ts"
 
 function config(model: AgentConfig["model"]): AgentConfig {
   return {
     model,
     systemPrompt: "初始提示词",
     tools: [],
-    options: { apiKey: "test", thinkingLevel: "low" },
+    options: { thinkingLevel: "low" },
   }
 }
 
+test("注入的流在每轮读取最新凭证，配置快照不包含执行依赖", async (t) => {
+  const { model } = await createModelServer(t, () => ({ text: "完成" }))
+  const auth = new MemoryAuthStorage()
+  const lookup = t.mock.method(auth, "getApiKey")
+  const agent = new Agent({ ...config(model), options: {} }, createStream({ auth }))
+  t.after(() => agent.dispose())
+  for (const key of ["first", "second"]) {
+    await auth.setApiKey(model.provider, key)
+    assert.deepEqual(await agent.prompt("继续"), { finishReason: "completed" })
+  }
+  assert.deepEqual(await Promise.all(lookup.mock.calls.map((call) => call.result)), ["first", "second"])
+  assert.equal(Object.hasOwn(agent.config, "stream"), false)
+  assert.deepEqual(agent.config.options, {})
+})
+
+test("注入流收到 Run 取消信号并停止重试", { timeout: 3000 }, async (t) => {
+  const started = deferred()
+  let calls = 0
+  const custom: StreamFunction = async function* (_, context, options) {
+    calls++
+    const signal = options?.signal
+    assert.ok(signal)
+    assert.equal(Object.hasOwn(context, "stream"), false)
+    yield { type: "start" }
+    started.resolve()
+    await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
+    signal.throwIfAborted()
+  }
+  const agent = new Agent(config({ id: "m", provider: "p", api: "openai-completions", baseUrl: "" }), custom)
+  t.after(() => agent.dispose())
+  const result = agent.prompt("开始")
+  await started.promise
+  agent.cancel()
+  assert.deepEqual(await result, { finishReason: "cancelled" })
+  assert.equal(calls, 1)
+})
+
+test("所有重试使用注入流并保留最终错误", async (t) => {
+  const cause = new Error("模型调用失败")
+  let calls = 0
+  const custom: StreamFunction = async function* () {
+    calls++
+    throw cause
+  }
+  const agent = new Agent(config({ id: "m", provider: "p", api: "openai-completions", baseUrl: "" }), custom)
+  t.after(() => agent.dispose())
+  const result = await agent.prompt("开始")
+  assert.equal(result.finishReason, "error")
+  assert.equal(result.error, cause)
+  assert.equal(calls, 6)
+})
+
 test("空闲 Agent 销毁后关闭事件流，拒绝新执行和未提交的配置", async (t) => {
   const { model } = await createModelServer(t, () => ({ text: "未使用" }))
-  const agent = new Agent(config(model))
+  const agent = new Agent(config(model), stream)
   const builder = agent.configure().setSystemPrompt("过期配置")
   const subscription = agent.events$.subscribe()
   await agent.dispose()
@@ -31,7 +83,7 @@ test("空闲 Agent 销毁后关闭事件流，拒绝新执行和未提交的配�
 
 test("从 run_start 销毁 Agent 时先发送取消结果，再完成事件流", async (t) => {
   const { model, requests } = await createModelServer(t, () => ({ text: "未使用" }))
-  const agent = new Agent(config(model))
+  const agent = new Agent(config(model), stream)
   const order: string[] = []
   let closing: Promise<void> | undefined
   agent.events$.subscribe({
@@ -56,7 +108,7 @@ test("Agent 跨 prompt 保留历史，每次用户消息和 run 使用独立 ID"
     text: `答复${index}`,
   }))
   const initial: Message[] = [{ id: "initial", role: "user", content: "历史消息" }]
-  const agent = new Agent(config(model), initial)
+  const agent = new Agent(config(model), stream, initial)
   const events: AgentEvent[] = []
   agent.events$.subscribe((event) => {
     events.push(event)
@@ -150,7 +202,7 @@ test("Agent 在工具续跑、跨 run 和 JSON 恢复后保留 Responses 协议�
     execute: async () => ({ content: "订单已发货" }),
   }
   const agentConfig = { ...config(model), tools: [tool] }
-  const agent = new Agent(agentConfig)
+  const agent = new Agent(agentConfig, stream)
   const history: Message[] = []
   agent.events$.subscribe((event) => {
     if (event.type === "message_end") history.push(event.message)
@@ -168,7 +220,7 @@ test("Agent 在工具续跑、跨 run 和 JSON 恢复后保留 Responses 协议�
   const secondInput = [...firstInput, ...outputs[1]!, { role: "user", content: "再确认一下" }]
   assert.deepEqual(requests[2]?.input, secondInput)
 
-  const restored = new Agent(agentConfig, JSON.parse(JSON.stringify(history)) as Message[])
+  const restored = new Agent(agentConfig, stream, JSON.parse(JSON.stringify(history)) as Message[])
   await restored.prompt("恢复会话")
   assert.deepEqual(requests[3]?.input, [...secondInput, ...outputs[2]!, { role: "user", content: "恢复会话" }])
   assert.equal(requests.length, 4)
@@ -196,8 +248,8 @@ for (const phase of ["保存工具调用后", "工具启动时", "第二个工�
     const agent = new Agent({
       ...config(model),
       tools: [tool],
-      options: { apiKey: "test", maxTurns: 1 },
-    })
+      options: { maxTurns: 1 },
+    }, stream)
     const results: Message[] = []
     const subscription = agent.events$.subscribe((event) => {
       if (event.type === "message_end") {
@@ -235,7 +287,7 @@ for (const phase of ["等待响应", "流式输出"]) {
       }
       return { text: index === 0 ? "未完成" : "恢复" }
     })
-    const agent = new Agent(config(model))
+    const agent = new Agent(config(model), stream)
     agent.cancel()
     const events: AgentEvent[] = []
     const subscription = agent.events$.subscribe((event) => {
@@ -285,7 +337,7 @@ test("Agent 运行中拒绝并发 prompt，完成后可再次运行", { timeout:
     }
     return { text: "完成" }
   })
-  const agent = new Agent(config(model))
+  const agent = new Agent(config(model), stream)
   const running = agent.prompt("第一问")
   try {
     await entered.promise
@@ -309,8 +361,8 @@ test("Agent 错误结束后释放运行状态，允许修正配置再运行", as
   }))
   const agent = new Agent({
     ...config(model),
-    options: { apiKey: "test", maxTurns: 0 },
-  })
+    options: { maxTurns: 0 },
+  }, stream)
   const events: AgentEvent[] = []
   agent.events$.subscribe((event) => {
     events.push(event)
@@ -348,7 +400,7 @@ test("多个配置 Builder 应用到最新配置，读取和事件快照均隔�
     executeMode: "parallel",
     execute: async () => ({ content: "结果" }),
   }
-  const agent = new Agent({ ...config(model), tools: [tool] })
+  const agent = new Agent({ ...config(model), tools: [tool] }, stream)
   const snapshots: AgentConfig[] = []
   agent.events$.subscribe((event) => {
     if (event.type !== "config_update") {
@@ -398,7 +450,7 @@ test("运行期间更新配置和工具，从下一次 run 生效", async (t) =>
   const { model, requests } = await createModelServer(t, (_, index) =>
     index === 0 ? { calls: [{ name: "original", arguments: {} }] } : { text: "完成" },
   )
-  const agent = new Agent({ ...config(model), tools: [tool] })
+  const agent = new Agent({ ...config(model), tools: [tool] }, stream)
   let change: Promise<void> | undefined
   agent.events$.subscribe((event) => {
     if (event.type === "run_start" && !change) {
@@ -426,7 +478,7 @@ test("运行期间更新配置和工具，从下一次 run 生效", async (t) =>
 
 test("派生流错误由该订阅处理，其他订阅可继续接收并独立取消", async (t) => {
   const { model } = await createModelServer(t, () => ({ text: "完成" }))
-  const agent = new Agent(config(model))
+  const agent = new Agent(config(model), stream)
   const errors: unknown[] = []
   const failure = new Error("转换失败")
   agent.events$

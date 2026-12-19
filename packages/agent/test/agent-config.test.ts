@@ -22,7 +22,6 @@ test("Builder 延迟应用配置，复制输入并按字段合并 options", asyn
     .setSystemPrompt("提示词")
     .setTools(tools)
     .setOptions(options)
-    .setApiKey("test-key")
     .setOptions({ thinkingLevel: "high" })
     .setMaxTurns(3)
   model.id = "changed"
@@ -34,7 +33,7 @@ test("Builder 延迟应用配置，复制输入并按字段合并 options", asyn
       model: { ...model, id: "test" },
       systemPrompt: "提示词",
       tools: [],
-      options: { apiKey: "test-key", thinkingLevel: "high", maxTurns: 3 },
+      options: { thinkingLevel: "high", maxTurns: 3 },
     },
   ])
   assert.notEqual(updates[0]?.model, model)

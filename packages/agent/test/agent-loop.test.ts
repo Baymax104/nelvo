@@ -1,10 +1,10 @@
-import type { HumanMessage, ToolResult } from "@nelvo/llm"
+import type { HumanMessage, StreamOptions, ToolResult } from "@nelvo/llm"
 import { Type } from "@sinclair/typebox"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { runAgentLoop } from "../src/loop.ts"
 import type { AgentTool, LoopContext, LoopEvent } from "../src/types.ts"
-import { createModelServer, deferred } from "../test-support/model-server.ts"
+import { createModelServer, deferred, testStream as stream } from "../test-support/model-server.ts"
 
 const user: HumanMessage = { id: "user", role: "user", content: "执行任务" }
 const parameters = Type.Object({ value: Type.Number() })
@@ -24,6 +24,47 @@ function results(events: LoopEvent[]): ToolResult[] {
   return events.flatMap((event) => (event.type === "tool_execute_end" ? [event.toolResult] : []))
 }
 
+test("Loop 只向模型传递生成参数和原始取消信号", async (t) => {
+  const { model } = await createModelServer(t, () => ({ text: "完成" }))
+  const signal = new AbortController().signal
+  const calls: (StreamOptions | undefined)[] = []
+  const options = { maxTurns: 1, thinkingLevel: "high" as const }
+  const result = await runAgentLoop(
+    user,
+    model,
+    { systemPrompt: "", messages: [], tools: [] },
+    (model, context, params) => {
+      calls.push(params)
+      return stream(model, context, params)
+    },
+    () => {},
+    options,
+    signal,
+  )
+  assert.deepEqual(result, { finishReason: "completed" })
+  assert.deepEqual(calls, [{ thinkingLevel: "high", signal }])
+  assert.strictEqual(calls[0]?.signal, signal)
+})
+
+test("携带额外 apiKey 的兼容对象不能覆盖注入流的认证凭证", async (t) => {
+  const { model } = await createModelServer(t, () => ({ text: "完成" }))
+  const options = { maxTurns: 1, apiKey: "unexpected-key" }
+  const calls: boolean[] = []
+  const result = await runAgentLoop(
+    user,
+    model,
+    { systemPrompt: "", messages: [], tools: [] },
+    (model, context, params) => {
+      calls.push(Object.hasOwn(params ?? {}, "apiKey"))
+      return stream(model, context, params)
+    },
+    () => {},
+    options,
+  )
+  assert.deepEqual(result, { finishReason: "completed" })
+  assert.deepEqual(calls, [false])
+})
+
 test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历史", async (t) => {
   const { model, requests } = await createModelServer(t, () => ({
     text: "你好",
@@ -38,10 +79,10 @@ test("Loop 文本完成时按顺序发送生命周期事件，不修改传入历
     user,
     model,
     context,
+    stream,
     (event) => {
       events.push(event)
     },
-    { apiKey: "test" },
   )
   assert.deepEqual(result, { finishReason: "completed" })
   assert.deepEqual(context.messages, [])
@@ -85,10 +126,10 @@ test("Loop 仅在工具结束事件中保留附加数据，按模型协议发送
     user,
     model,
     { systemPrompt: "", messages: [], tools: [tool] },
+    stream,
     (event) => {
       events.push(event)
     },
-    { apiKey: "test" },
   )
   assert.equal(result.finishReason, "completed")
   assert.deepEqual(
@@ -169,10 +210,11 @@ for (const decision of ["allow", "reject", "异常", "无效返回值", "授权�
           },
         },
       },
+      stream,
       (e) => {
         events.push(e)
       },
-      { apiKey: "test" },
+      undefined,
       controller.signal,
     )
     const cancelled = decision === "授权期间取消"
@@ -241,10 +283,10 @@ test("未知工具、参数校验失败和执行异常均返回错误结果，�
         },
       },
     },
+    stream,
     (event) => {
       events.push(event)
     },
-    { apiKey: "test" },
   )
   assert.equal(result.finishReason, "completed")
   assert.equal(invalidExecuted, false)
@@ -299,10 +341,11 @@ test("全部并行工具可同时开始，结果消息仍按调用顺序排列",
     user,
     model,
     { systemPrompt: "", messages: [], tools },
+    stream,
     (event) => {
       events.push(event)
     },
-    { apiKey: "test", maxTurns: 1 },
+    { maxTurns: 1 },
   )
   assert.deepEqual(order, ["second", "first"])
   const turn = events.find((event) => event.type === "turn_end")
@@ -331,7 +374,7 @@ test("同一批包含串行工具时，所有调用依次等待执行完成", as
   const { model, requests } = await createModelServer(t, () => ({
     calls: tools.map((tool) => ({ name: tool.name, arguments: { value: 1 } })),
   }))
-  await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools }, () => {}, { apiKey: "test", maxTurns: 1 })
+  await runAgentLoop(user, model, { systemPrompt: "", messages: [], tools }, stream, () => {}, { maxTurns: 1 })
   assert.deepEqual(order, ["start:0", "end:0", "start:1", "end:1", "start:2", "end:2"])
   assert.equal(requests.length, 1)
 })
@@ -359,8 +402,9 @@ for (const executeMode of ["parallel", "sequential"] as const) {
       user,
       model,
       { systemPrompt: "", messages: [], tools: [tool] },
+      stream,
       () => {},
-      { apiKey: "test" },
+      undefined,
       controller.signal,
     )
     assert.equal(signals.length, 2)
@@ -380,10 +424,11 @@ test("预先取消的 Run 不请求模型也不重试", async (t) => {
     user,
     model,
     { systemPrompt: "", messages: [], tools: [] },
+    stream,
     (event) => {
       events.push(event)
     },
-    { apiKey: "test" },
+    undefined,
     AbortSignal.abort(),
   )
   assert.equal(requests.length, 0)
@@ -403,6 +448,7 @@ for (const maxTurns of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
         baseUrl: "http://127.0.0.1:1",
       },
       { systemPrompt: "", messages: [], tools: [] },
+      stream,
       (event) => {
         events.push(event)
       },
@@ -423,10 +469,10 @@ test("模型失败后使用相同历史重试，成功后正常完成", async (t
     user,
     model,
     { systemPrompt: "", messages: [], tools: [] },
+    stream,
     (event) => {
       events.push(event)
     },
-    { apiKey: "test" },
   )
   assert.equal(result.finishReason, "completed")
   assert.deepEqual(requests[0]?.messages, requests[1]?.messages)
@@ -446,10 +492,10 @@ test("连续失败最多重试五次，返回最后一次错误", async (t) => {
     user,
     model,
     { systemPrompt: "", messages: [], tools: [] },
+    stream,
     (event) => {
       events.push(event)
     },
-    { apiKey: "test" },
   )
   assert.equal(requests.length, 6)
   assert.equal(result.finishReason, "error")
@@ -474,8 +520,8 @@ test("成功完成工具轮次后重置重试次数", async (t) => {
     user,
     model,
     { systemPrompt: "", messages: [], tools: [createTool("ok")] },
+    stream,
     () => {},
-    { apiKey: "test" },
   )
   assert.equal(result.finishReason, "completed")
   assert.equal(requests.length, 12)

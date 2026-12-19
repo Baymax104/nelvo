@@ -1,8 +1,10 @@
+import { createStream, type Model } from "@nelvo/llm"
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import type { TestContext } from "node:test"
-import type { Model } from "@nelvo/llm"
+
+export const testStream = createStream({ auth: { getApiKey: async () => "test" } })
 
 export type Request = {
   model: string

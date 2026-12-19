@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
 import { Agent, type AgentEvent, type AgentRunEvent } from "../src/index.ts"
-import { createModelServer, type Reply } from "../test-support/model-server.ts"
+import { createModelServer, testStream as stream, type Reply } from "../test-support/model-server.ts"
 
 async function setup(t: TestContext, reply: Reply = { text: "完成" }) {
   const { model, requests } = await createModelServer(t, () => reply)
-  const agent = new Agent({ model, tools: [], systemPrompt: "", options: { apiKey: "test", maxTurns: 1 } })
+  const agent = new Agent({ model, tools: [], systemPrompt: "", options: { maxTurns: 1 } }, stream)
   t.after(() => agent.dispose())
   return { agent, requests }
 }

@@ -1,5 +1,8 @@
 import type { TSchema } from "@sinclair/typebox"
 import type { OpenAI } from "openai"
+import type { Model, ThinkingLevel } from "./model/types.ts"
+
+export type * from "./model/types.ts"
 
 export type HumanMessage = {
   id: string
@@ -71,15 +74,6 @@ export type Context = {
   tools: ToolDefinition[]
 }
 
-export type Api = "openai-completions" | "openai-responses"
-
-export type Model = {
-  id: string
-  provider: string
-  api: Api
-  baseUrl: string
-}
-
 export type StreamEvent =
   | { type: "start" }
 
@@ -97,15 +91,13 @@ export type StreamEvent =
   | { type: "done"; message: AssistantMessage }
   | { type: "error"; error: Error }
 
-export type ThinkingLevel = "low" | "medium" | "high" | "xhigh" | "max"
-
-export type StreamConfig = {
-  apiKey?: string
+export type GenerationOptions = {
   thinkingLevel?: ThinkingLevel
 }
 
-export type StreamOptions = {
+export type StreamOptions = GenerationOptions & {
+  apiKey?: string
   signal?: AbortSignal
-} & StreamConfig
+}
 
 export type StreamFunction = (model: Model, context: Context, options?: StreamOptions) => AsyncGenerator<StreamEvent>

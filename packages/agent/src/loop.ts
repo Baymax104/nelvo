@@ -1,4 +1,12 @@
-import { type AssistantMessage, type Context, type HumanMessage, type Model, stream, type ToolResult } from "@nelvo/llm"
+import {
+    type AssistantMessage,
+    type Context,
+    type GenerationOptions,
+    type HumanMessage,
+    type Model,
+    type StreamFunction,
+    type ToolResult,
+} from "@nelvo/llm"
 import { Value } from "@sinclair/typebox/value"
 import type { AgentOptions, LoopContext, LoopEventEmitter, RunResult, ToolExecution, TurnResult } from "./types.ts"
 
@@ -6,11 +14,15 @@ export async function runAgentLoop(
   userMessage: HumanMessage,
   model: Model,
   context: LoopContext,
+  stream: StreamFunction,
   emit: LoopEventEmitter,
   options?: AgentOptions,
   signal?: AbortSignal,
 ): Promise<RunResult> {
   const maxTurns = options?.maxTurns ?? 20
+  const generationOptions: GenerationOptions = {
+    thinkingLevel: options?.thinkingLevel,
+  }
   if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) {
     const error = new Error(`Max Turns (${maxTurns}) is not allowed.`)
     return { finishReason: "error", error }
@@ -28,7 +40,14 @@ export async function runAgentLoop(
   while (turn < maxTurns) {
     try {
       signal?.throwIfAborted()
-      const { assistantMessage, toolResults } = await runAgentTurn(runContext, model, emit, options, signal)
+      const { assistantMessage, toolResults } = await runAgentTurn(
+        runContext,
+        model,
+        stream,
+        emit,
+        generationOptions,
+        signal,
+      )
       runContext.messages.push(assistantMessage, ...toolResults)
       signal?.throwIfAborted()
       // no more tool call
@@ -58,8 +77,9 @@ export async function runAgentLoop(
 async function runAgentTurn(
   context: LoopContext,
   model: Model,
+  stream: StreamFunction,
   emit: LoopEventEmitter,
-  options?: AgentOptions,
+  options?: GenerationOptions,
   signal?: AbortSignal,
 ): Promise<TurnResult> {
   await emit({ type: "turn_start" })

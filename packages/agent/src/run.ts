@@ -1,3 +1,4 @@
+import type { StreamFunction } from "@nelvo/llm"
 import { randomUUID } from "node:crypto"
 import { Subject } from "rxjs"
 import { runAgentLoop } from "./loop.ts"
@@ -6,6 +7,7 @@ import type { AgentRunEvent, RunContext, RunResult } from "./types.ts"
 export class AgentRun {
   readonly id = randomUUID()
   private readonly prompt: string
+  private readonly stream: StreamFunction
   private readonly controller = new AbortController()
   private readonly eventSubject = new Subject<AgentRunEvent>()
   readonly events$ = this.eventSubject.asObservable()
@@ -16,11 +18,13 @@ export class AgentRun {
 
   constructor(
     prompt: string,
+    stream: StreamFunction,
     acquire: (run: AgentRun) => RunContext,
     emit: (run: AgentRunEvent) => void,
     release: (run: AgentRun) => void,
   ) {
     this.prompt = prompt
+    this.stream = stream
     this.acquire = acquire
     this.emit = emit
     this.release = release
@@ -70,6 +74,7 @@ export class AgentRun {
         userMessage,
         model,
         context,
+        this.stream,
         (event) => this.publish({ runId: this.id, ...event }),
         options,
         this.controller.signal,

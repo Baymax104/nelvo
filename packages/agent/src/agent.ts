@@ -1,4 +1,4 @@
-import type { Message } from "@nelvo/llm"
+import type { Message, StreamFunction } from "@nelvo/llm"
 import { ignoreElements, lastValueFrom, Subject } from "rxjs"
 import { AgentConfigBuilder } from "./config.ts"
 import { AgentRun } from "./run.ts"
@@ -7,21 +7,24 @@ import type { AgentConfig, AgentEvent, AgentHost, AgentRunEvent, RunContext, Run
 export class Agent {
   private readonly messages: Message[]
   private readonly host: AgentHost
+  private readonly stream: StreamFunction
   private readonly eventSubject = new Subject<AgentEvent>()
   readonly events$ = this.eventSubject.asObservable()
   private _config: AgentConfig
   private currentRun?: AgentRun
   private disposal?: Promise<void>
 
-  constructor(config: AgentConfig, initialMessages: Message[] = [], host: AgentHost = {}) {
+  constructor(config: AgentConfig, stream: StreamFunction, initialMessages: Message[] = [], host: AgentHost = {}) {
     this._config = config
     this.messages = initialMessages
     this.host = { ...host }
+    this.stream = stream
   }
 
   createRun(prompt: string): AgentRun {
     return new AgentRun(
       prompt,
+      this.stream,
       (run) => this.acquireRun(run),
       (event) => this.handleRunEvent(event),
       (run) => this.releaseRun(run),

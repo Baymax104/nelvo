@@ -1,15 +1,15 @@
 import type {
-  AssistantMessage,
-  Context,
-  Message,
-  Model,
-  StreamConfig,
-  StreamEvent,
-  ToolCall,
-  ToolDefinition,
-  ToolResult,
-} from "@nelvo/llm"
-import type { Static, TSchema } from "@sinclair/typebox"
+    AssistantMessage,
+    Context,
+    GenerationOptions,
+    Message,
+    Model,
+    StreamEvent,
+    ToolCall,
+    ToolDefinition,
+    ToolResult,
+} from "@nelvo/llm";
+import type { Static, TSchema } from "@sinclair/typebox";
 
 export type MessageUpdateEvent = Extract<StreamEvent, { type: `text_${string}` | `toolcall_${string}` }>
 
@@ -63,9 +63,9 @@ export type TurnResult = {
   toolResults: ToolResult[]
 }
 
-export type AgentOptions = {
+export type AgentOptions = GenerationOptions & {
   maxTurns?: number
-} & StreamConfig
+}
 
 export type RunContext = LoopContext & {
   model: Model

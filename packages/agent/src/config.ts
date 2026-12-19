@@ -35,10 +35,6 @@ export class AgentConfigBuilder {
     return this
   }
 
-  setApiKey(apiKey: AgentOptions["apiKey"]): this {
-    return this.setOptions({ apiKey })
-  }
-
   setMaxTurns(maxTurns: AgentOptions["maxTurns"]): this {
     return this.setOptions({ maxTurns })
   }

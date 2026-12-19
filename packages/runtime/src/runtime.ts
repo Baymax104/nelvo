@@ -6,9 +6,16 @@ import {
     type AgentRunEvent,
     type RunResult,
 } from "@nelvo/agent"
+import {
+    createStream,
+    MemoryAuthStorage,
+    ModelRegistry,
+    staticModelSource,
+    type ModelDefinition,
+    type ModelRef,
+} from "@nelvo/llm"
 import { Value } from "@sinclair/typebox/value"
 import { map, share, type Observable } from "rxjs"
-import { getModel } from "./models.ts"
 import { loadSkills } from "./skills.ts"
 import { buildSystemPrompt } from "./system-prompt.ts"
 import { createTools } from "./tool.ts"
@@ -26,12 +33,14 @@ import {
 
 export class AgentRuntime {
   private readonly agent: Agent
+  private readonly modelRegistry: ModelRegistry
   private readonly tools: readonly RuntimeTool[]
   readonly events$: Observable<RuntimeEvent>
 
-  private constructor(agent: Agent, tools: readonly RuntimeTool[]) {
+  private constructor(agent: Agent, modelRegistry: ModelRegistry, tools: readonly RuntimeTool[]) {
     this.agent = agent
     this.tools = tools
+    this.modelRegistry = modelRegistry
     this.events$ = agent.events$.pipe(
       map((event) => ("runId" in event ? this.toRuntimeRunEvent(event) : event)),
       share(),
@@ -40,9 +49,20 @@ export class AgentRuntime {
 
   static async create(workDir: string, configDir: string, config: Config, host?: AgentHost): Promise<AgentRuntime> {
     const { model: modelConfig, runtime: runtimeConfig } = config
-    const model = getModel(modelConfig.id, modelConfig.provider)
+    const defaultModel: ModelRef = {
+      provider: modelConfig.provider,
+      id: modelConfig.id,
+    }
+    const modelRegistry = await ModelRegistry.create({
+      sources: [staticModelSource([defaultModel])],
+    })
+    const model = modelRegistry.resolveModel(defaultModel)
+    const auth = new MemoryAuthStorage()
+    if (modelConfig.apiKey?.trim()) {
+      await auth.setApiKey(model.provider, modelConfig.apiKey)
+    }
+    const stream = createStream({ auth })
     const options: AgentOptions = {
-      ...(modelConfig.apiKey !== undefined && { apiKey: modelConfig.apiKey }),
       ...(modelConfig.thinkingLevel !== undefined && {
         thinkingLevel: modelConfig.thinkingLevel,
       }),
@@ -55,7 +75,7 @@ export class AgentRuntime {
     const tools = createTools(context)
     const systemPrompt = await buildSystemPrompt(context, tools, skills)
     const agentConfig: AgentConfig = { systemPrompt, model, tools, options }
-    return new AgentRuntime(new Agent(agentConfig, [], host), tools)
+    return new AgentRuntime(new Agent(agentConfig, stream, [], host), modelRegistry, tools)
   }
 
   createRun(prompt: string): RuntimeRun {
@@ -123,5 +143,14 @@ export class AgentRuntime {
 
   setThinkingLevel(level: AgentOptions["thinkingLevel"]): Promise<void> {
     return this.agent.configure().setOptions({ thinkingLevel: level }).apply()
+  }
+
+  get currentModel(): ModelRef {
+    const { provider, id } = this.agent.config.model
+    return { provider, id }
+  }
+
+  get models(): readonly ModelDefinition[] {
+    return this.modelRegistry.getModels()
   }
 }
