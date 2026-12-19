@@ -2,7 +2,6 @@ import type { TSchema } from "@sinclair/typebox"
 import type { OpenAI } from "openai"
 import type { Model, ThinkingLevel } from "./model/types.ts"
 
-export type * from "./model/types.ts"
 
 export type HumanMessage = {
   id: string

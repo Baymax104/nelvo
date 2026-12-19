@@ -1,6 +1,10 @@
-export type Api = "openai-completions" | "openai-responses"
+export const Apis = ["openai-completions", "openai-responses"] as const
 
-export type ThinkingLevel = "low" | "medium" | "high" | "xhigh" | "max"
+export type Api = (typeof Apis)[number]
+
+export const ThinkingLevels = ["low", "medium", "high", "xhigh", "max"] as const
+
+export type ThinkingLevel = (typeof ThinkingLevels)[number]
 
 export type ProviderDefinition = {
   id: string

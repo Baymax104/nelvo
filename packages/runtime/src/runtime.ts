@@ -8,21 +8,24 @@ import {
 } from "@nelvo/agent"
 import {
     createStream,
-    MemoryAuthStorage,
-    ModelRegistry,
-    staticModelSource,
+    ThinkingLevels,
     type ModelDefinition,
     type ModelRef,
+    type ModelRegistry,
+    type ThinkingLevel,
 } from "@nelvo/llm"
 import { Value } from "@sinclair/typebox/value"
+import { join } from "node:path"
 import { map, share, type Observable } from "rxjs"
+import { loadAuthStorage } from "./config/auth.ts"
+import { loadModelRegistry } from "./config/models.ts"
+import type { Config } from "./config/types.ts"
 import { loadSkills } from "./skills.ts"
 import { buildSystemPrompt } from "./system-prompt.ts"
 import { createTools } from "./tool.ts"
 import "./tools/index.ts"
 import {
     RuntimeToolDataSchema,
-    type Config,
     type RuntimeContext,
     type RuntimeEvent,
     type RuntimeRun,
@@ -53,14 +56,18 @@ export class AgentRuntime {
       provider: modelConfig.provider,
       id: modelConfig.id,
     }
-    const modelRegistry = await ModelRegistry.create({
-      sources: [staticModelSource([defaultModel])],
-    })
+    const modelRegistry = await loadModelRegistry(join(configDir, "models.toml"), defaultModel)
     const model = modelRegistry.resolveModel(defaultModel)
-    const auth = new MemoryAuthStorage()
-    if (modelConfig.apiKey?.trim()) {
-      await auth.setApiKey(model.provider, modelConfig.apiKey)
+    if (
+      modelConfig.thinkingLevel !== undefined &&
+      !(model.thinkingLevels ?? ThinkingLevels).includes(modelConfig.thinkingLevel)
+    ) {
+      throw new Error(
+        `Unsupported thinking level "${modelConfig.thinkingLevel}" for model "${model.provider}/${model.id}".`,
+      )
     }
+
+    const auth = await loadAuthStorage(join(configDir, "auth.toml"))
     const stream = createStream({ auth })
     const options: AgentOptions = {
       ...(modelConfig.thinkingLevel !== undefined && {
@@ -137,11 +144,14 @@ export class AgentRuntime {
     }
   }
 
-  get thinkingLevel(): AgentOptions["thinkingLevel"] {
+  get thinkingLevel(): ThinkingLevel | undefined {
     return this.agent.config.options.thinkingLevel
   }
 
-  setThinkingLevel(level: AgentOptions["thinkingLevel"]): Promise<void> {
+  async setThinkingLevel(level: ThinkingLevel | undefined): Promise<void> {
+    if (level !== undefined && !this.availableThinkingLevels.includes(level)) {
+      throw new Error(`Unsupported thinking level "${level}" for the current model.`)
+    }
     return this.agent.configure().setOptions({ thinkingLevel: level }).apply()
   }
 
@@ -150,7 +160,22 @@ export class AgentRuntime {
     return { provider, id }
   }
 
+  async setModel(ref: ModelRef): Promise<void> {
+    if (!this.modelRegistry.findModel(ref)) {
+      throw new Error(`Unknown model "${ref.provider}/${ref.id}".`)
+    }
+    const model = this.modelRegistry.resolveModel(ref)
+    const currentLevel = this.thinkingLevel
+    const levels = model.thinkingLevels ?? ThinkingLevels
+    const thinkingLevel = currentLevel !== undefined && levels.includes(currentLevel) ? currentLevel : undefined
+    await this.agent.configure().setModel(model).setOptions({ thinkingLevel }).apply()
+  }
+
   get models(): readonly ModelDefinition[] {
     return this.modelRegistry.getModels()
+  }
+
+  get availableThinkingLevels(): readonly ThinkingLevel[] {
+    return this.agent.config.model.thinkingLevels ?? [...ThinkingLevels]
   }
 }

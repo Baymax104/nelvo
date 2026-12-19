@@ -1,15 +1,15 @@
-import type {
-  AssistantContent,
-  AssistantContentPart,
-  AssistantMessage,
-  Context,
-  Model,
-  StreamEvent,
-  StreamOptions,
-  ToolCall,
-  ToolCallPart,
-} from "../types.ts"
 import { OpenAI } from "openai"
+import type { Model } from "../model/types.ts"
+import type {
+    AssistantContent,
+    AssistantContentPart,
+    AssistantMessage,
+    Context,
+    StreamEvent,
+    StreamOptions,
+    ToolCall,
+    ToolCallPart,
+} from "../types.ts"
 
 function transformToOpenAIMessages(context: Context): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = []

@@ -144,7 +144,8 @@ test("相同工作目录的会话独立创建和释放", async (t) => {
 async function createTextSession(t: TestContext, parts: string[], client: AcpClient) {
   const cwd = await mkdtemp(join(tmpdir(), "nelvo-session-prompt-"))
   t.after(() => rm(cwd, { recursive: true, force: true }))
-  await writeFile(join(cwd, "config.toml"), '[model]\nid = "custom-model"\nprovider = "deepseek"\napiKey = "test"\n')
+  await writeFile(join(cwd, "auth.toml"), '[deepseek]\napiKey = "test"')
+  await writeFile(join(cwd, "config.toml"), '[model]\nid = "custom-model"\nprovider = "deepseek"\n')
   const session = await AcpSession.create(cwd, cwd, client)
   t.after(() => session.dispose())
   t.mock.method(globalThis, "fetch", async () => {

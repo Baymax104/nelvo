@@ -23,4 +23,9 @@ export default defineConfig(
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  {
+    rules: {
+      'preserve-caught-error': 'off',
+    },
+  },
 );

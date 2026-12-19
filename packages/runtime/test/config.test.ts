@@ -107,7 +107,7 @@ test("首次加载创建配置目录和模板，后续读取用户配置", async
   t.after(() => rm(root, { recursive: true, force: true }))
   const file = join(root, ".nelvo", "config.toml")
 
-  const defaults = { model: { id: "gpt-4o", provider: "openai", apiKey: "" } }
+  const defaults = { model: { id: "gpt-4o", provider: "openai" } }
   assert.deepEqual(await loadConfig(file), defaults)
   assert.equal((await loadConfig(file)).model.id, defaults.model.id)
 
@@ -130,6 +130,7 @@ test("已有配置无效时报告错误并保留文件", async (t) => {
   for (const invalid of [
     '[model]\nid = "custom-model"\n',
     `${model}[runtime]\ntemperature = 0`,
+    `${model}apiKey = "invalid-field"`,
     `${model}[runtime]\nmaxTokens = 64`,
   ]) {
     await writeFile(file, invalid)
@@ -151,8 +152,9 @@ test("拒绝不支持的思考档位并保留原配置", async (t) => {
 test("推理强度按 Runtime 隔离，Run 启动时读取配置，恢复默认后省略请求字段", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "nelvo-thinking-"))
   t.after(() => rm(root, { recursive: true, force: true }))
+  await writeFile(join(root, "auth.toml"), '[deepseek]\napiKey = "test"')
   const config = {
-    model: { id: "custom-model", provider: "deepseek", apiKey: "test", thinkingLevel: "low" as const },
+    model: { id: "custom-model", provider: "deepseek", thinkingLevel: "low" as const },
   }
   const first = await AgentRuntime.create(root, root, config)
   t.after(() => first.dispose())
@@ -186,7 +188,8 @@ test("模型请求省略空思考档位，并原样发送合法档位", async (t
   const root = await mkdtemp(join(tmpdir(), "nelvo-config-"))
   t.after(() => rm(root, { recursive: true, force: true }))
   const file = join(root, "config.toml")
-  const model = '[model]\nid = "custom-model"\nprovider = "deepseek"\napiKey = "test-key"\n'
+  await writeFile(join(root, "auth.toml"), '[deepseek]\napiKey = "test"')
+  const model = '[model]\nid = "custom-model"\nprovider = "deepseek"\n'
   const fetchMock = t.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, _init?: RequestInit) => {
     const chunk = {
       id: "test-reply",
@@ -251,8 +254,9 @@ test("RuntimeRun 和全局流提供一致的工具信息与文件变更，旧内
   const file = join(root, args.path)
   await writeFile(file, "旧内容标记")
   const requests = mockWriteCall(t, args)
+  await writeFile(join(root, "auth.toml"), '[deepseek]\napiKey = "test"')
   const runtime = await AgentRuntime.create(root, root, {
-    model: { id: "custom-model", provider: "deepseek", apiKey: "test" },
+    model: { id: "custom-model", provider: "deepseek" },
   })
   t.after(() => runtime.dispose())
   const results: unknown[] = []
@@ -291,10 +295,11 @@ test("AgentRuntime 注入的 Host 可以拒绝写入，修改授权参数不影�
   await writeFile(join(root, args.path), "未修改")
   const requests = mockWriteCall(t, args)
   const checked: string[] = []
+  await writeFile(join(root, "auth.toml"), '[deepseek]\napiKey = "test"')
   const runtime = await AgentRuntime.create(
     root,
     root,
-    { model: { id: "custom-model", provider: "deepseek", apiKey: "test" } },
+    { model: { id: "custom-model", provider: "deepseek" } },
     {
       requestPermission: async (call) => {
         checked.push(call.id)
@@ -435,8 +440,10 @@ test("Runtime 装配内置工具，并将项目指令和已发现的 skills 提�
       headers: { "content-type": "text/event-stream" },
     })
   })
+  await mkdir(configDir, { recursive: true })
+  await writeFile(join(configDir, "auth.toml"), '[deepseek]\napiKey = "test"')
   const runtime = await AgentRuntime.create(workDir, configDir, {
-    model: { id: "custom-model", provider: "deepseek", apiKey: "test" },
+    model: { id: "custom-model", provider: "deepseek" },
   })
   await runtime.prompt("测试技能装配")
   assert.equal(requests.length, 1)

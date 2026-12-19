@@ -14,7 +14,8 @@ test("stdio 拒绝无效工作目录，携带 MCP 配置创建独立会话并验
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const mockModel = `
     let count = 0
-    globalThis.fetch = async (_, { signal, body: payload }) => {
+    globalThis.fetch = async (_, { signal, body: payload, headers }) => {
+      if (new Headers(headers).get("authorization") !== "Bearer test") throw new Error("Unexpected credential")
       const request = JSON.parse(payload)
       if (count === 0 ? request.reasoning_effort !== "medium" : Object.hasOwn(request, "reasoning_effort")) {
         throw new Error("Unexpected reasoning_effort: " + request.reasoning_effort)
@@ -77,9 +78,10 @@ test("stdio 拒绝无效工作目录，携带 MCP 配置创建独立会话并验
     }
     const first = await request("session/new", { cwd, mcpServers: [] })
     assert.match(await readFile(join(cwd, ".nelvo", "config.toml"), "utf8"), /\[model\]/)
+    await writeFile(join(cwd, ".nelvo", "auth.toml"), '[deepseek]\napiKey = "test"')
     await writeFile(
       join(cwd, ".nelvo", "config.toml"),
-      '[model]\nid = "custom-model"\nprovider = "deepseek"\napiKey = "test"\nthinkingLevel = "high"\n',
+      '[model]\nid = "custom-model"\nprovider = "deepseek"\nthinkingLevel = "high"\n',
     )
     const second = await request("session/new", {
       cwd,

@@ -1,14 +1,14 @@
 import { OpenAI } from "openai"
+import type { Model } from "../model/types.ts"
 import type {
-  AssistantContent,
-  AssistantMessage,
-  Context,
-  Model,
-  ResponsesReplayItem,
-  StreamEvent,
-  StreamOptions,
-  ToolCall,
-  ToolCallPart,
+    AssistantContent,
+    AssistantMessage,
+    Context,
+    ResponsesReplayItem,
+    StreamEvent,
+    StreamOptions,
+    ToolCall,
+    ToolCallPart,
 } from "../types.ts"
 
 function buildInput(model: Model, context: Context): OpenAI.Responses.ResponseInput {
