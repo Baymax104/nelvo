@@ -9,15 +9,18 @@ import {
     TuiMainScreen,
     visibleWidth,
 } from "@earendil-works/pi-tui"
-import type { Agent, LoopEvent } from "@nelvo/agent"
+import type { RunResult } from "@nelvo/agent"
+import type { RuntimeEvent, RuntimeRunEvent } from "@nelvo/runtime"
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
 import { attachAgent } from "../src/agent-adapter.ts"
 
+type WithoutRunId<T> = T extends {runId: string} ? Omit<T, "runId"> : never
+
 function createHarness(t: TestContext, fullscreen = true) {
     let onInput: ((data: string) => void) | undefined
-    let listener: Parameters<Agent["subscribe"]>[0] | undefined
-    let resolvePrompt: (() => void) | undefined
+    let listener: ((event: RuntimeEvent) => void) | undefined
+    let resolvePrompt: ((result: RunResult) => void) | undefined
     let rejectPrompt: ((error: Error) => void) | undefined
     const prompts: string[] = []
     const writes: string[] = []
@@ -42,13 +45,15 @@ function createHarness(t: TestContext, fullscreen = true) {
     } satisfies Terminal
     const tui = fullscreen ? new TuiAltScreen(terminal) : new TuiMainScreen(terminal)
     const detach = attachAgent(tui, {
-        subscribe(next) {
-            listener = next
-            return () => { listener = undefined }
+        events$: {
+            subscribe(next) {
+                listener = next
+                return {unsubscribe() { listener = undefined }}
+            },
         },
         prompt(text) {
             prompts.push(text)
-            return new Promise<void>((resolve, reject) => {
+            return new Promise<RunResult>((resolve, reject) => {
                 resolvePrompt = resolve
                 rejectPrompt = reject
             })
@@ -76,12 +81,12 @@ function createHarness(t: TestContext, fullscreen = true) {
             tui.renderNow()
             return tui.getScreenLines().map(stripTerminalSequences)
         },
-        emit(event: LoopEvent) {
+        emit(event: WithoutRunId<RuntimeRunEvent>) {
             listener?.({...event, runId: "run-1"})
         },
-        resolve() {
+        resolve(result: RunResult = {finishReason: "completed"}) {
             assert.ok(resolvePrompt)
-            resolvePrompt()
+            resolvePrompt(result)
         },
         reject(error: Error) {
             assert.ok(rejectPrompt)
@@ -329,8 +334,8 @@ test("并行工具用单行显示参数和状态，隐藏工具返回内容", t 
     const first = {id: "tool-a", name: "first-tool", arguments: {path: "README.md"}}
     const second = {id: "tool-b", name: "second-tool", arguments: {path: "missing\nfile.txt"}}
     const toolLine = (name: string, width?: number) => render(width).split("\n").find(line => line.includes(name))?.trimEnd()
-    emit({type: "tool_execute_start", toolCall: first})
-    emit({type: "tool_execute_start", toolCall: second})
+    emit({type: "tool_execute_start", toolCall: first, info: {kind: "other", title: first.name}})
+    emit({type: "tool_execute_start", toolCall: second, info: {kind: "other", title: second.name}})
     emit({type: "tool_execute_update", toolCall: second, progress: 50})
     assert.equal(toolLine(first.name)?.trim(), '🔧︎  first-tool {"path":"README.md"} ◐')
     assert.equal(toolLine(second.name)?.trim(), '🔧︎  second-tool {"path":"missing\\nfile.txt"} ◐')
@@ -363,11 +368,19 @@ test("内置文件工具显示路径，写入和编辑完成后显示增删行�
     const write = {id: "write", name: "write", arguments: {path: "new.txt", content: "写入正文"}}
     const longPath = `docs/${"文件名".repeat(20)}.txt`
     const edit = {id: "edit", name: "edit", arguments: {path: longPath, oldText: "被替换正文", newText: "编辑正文"}}
-    for (const toolCall of [read, write, edit]) emit({type: "tool_execute_start", toolCall})
+    for (const toolCall of [read, write, edit]) emit({type: "tool_execute_start", toolCall: toolCall, info: {kind: "other", title: toolCall.name}})
     const toolResult = (toolCallId: string) => ({role: "tool" as const, toolCallId, content: "工具结果正文"})
     emit({type: "tool_execute_end", toolCall: read, toolResult: toolResult(read.id)})
-    emit({type: "tool_execute_end", toolCall: write, toolResult: {...toolResult(write.id), data: {addedLines: 3, removedLines: 0}}})
-    emit({type: "tool_execute_end", toolCall: edit, toolResult: {...toolResult(edit.id), data: {addedLines: 10, removedLines: 1}}})
+    emit({
+        type: "tool_execute_end", toolCall: write, toolResult: toolResult(write.id),
+        data: {type: "file", changes: {addedLines: 3, removedLines: 0},
+            diff: {path: write.arguments.path, oldText: null, newText: write.arguments.content}},
+    })
+    emit({
+        type: "tool_execute_end", toolCall: edit, toolResult: toolResult(edit.id),
+        data: {type: "file", changes: {addedLines: 10, removedLines: 1},
+            diff: {path: edit.arguments.path, oldText: edit.arguments.oldText, newText: edit.arguments.newText}},
+    })
 
     const frame = render(120)
     const lines = frame.split("\n").map(line => line.trim())
@@ -386,7 +399,7 @@ test("只有工具的回复也有上下内边距，连续工具行保持紧凑",
     for (const path of ["README.md", "notes.md"]) {
         const toolCall = {id: path, name: "read", arguments: {path}}
         emit({type: "message_end", message: {id: `a-${path}`, role: "assistant", content: [{type: "toolCall", ...toolCall}]}})
-        emit({type: "tool_execute_start", toolCall})
+        emit({type: "tool_execute_start", toolCall: toolCall, info: {kind: "other", title: toolCall.name}})
         emit({type: "tool_execute_end", toolCall, toolResult: {role: "tool", toolCallId: path, content: "文件正文"}})
     }
     emit({type: "run_end", finishReason: "completed"})
@@ -397,18 +410,35 @@ test("只有工具的回复也有上下内边距，连续工具行保持紧凑",
     assert.match(lines[user + 6]!, /^─/)
 })
 
+test("取消运行后清除草稿并允许再次提交", async t => {
+    const {input, render, prompts, emit, resolve} = createHarness(t)
+    input("first")
+    input("\r")
+    emit({type: "message_update", event: {type: "text_delta", contentIndex: 0, delta: "partial reply"}})
+    emit({type: "run_end", finishReason: "cancelled"})
+    resolve({finishReason: "cancelled"})
+    await Promise.resolve()
+    assert.doesNotMatch(render(), /partial reply/)
+    assert.match(render(), /已取消/)
+    input("second")
+    input("\r")
+    assert.deepEqual(prompts, ["first", "second"])
+    resolve()
+})
+
 test("错误结束待处理工具并清除草稿，解除订阅后停止提交", async t => {
     const {input, render, prompts, emit, resolve, reject, detach} = createHarness(t)
     input("with tools")
     input("\r")
     const pending = {id: "tool-a", name: "pending-tool", arguments: {}}
-    emit({type: "tool_execute_start", toolCall: pending})
+    emit({type: "tool_execute_start", toolCall: pending, info: {kind: "other", title: pending.name}})
     emit({type: "message_update", event: {type: "text_delta", contentIndex: 0, delta: "partial reply"}})
-    emit({type: "error", error: new Error("model failed")})
+    const error = new Error("model failed")
+    emit({type: "run_end", finishReason: "error", error})
     assert.match(render(), /pending-tool \{\} ✗/)
     assert.doesNotMatch(render(), /partial reply/)
     assert.match(render(), /运行失败 · model failed/)
-    resolve()
+    resolve({finishReason: "error", error})
     await Promise.resolve()
     input("retry manually")
     input("\r")

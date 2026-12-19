@@ -1,22 +1,10 @@
+import { ThinkingLevels } from "@nelvo/llm"
+import { Value } from "@sinclair/typebox/value"
 import { writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { stringify } from "smol-toml"
-import { type Config, ConfigSchema } from "./types.ts"
-import { ensureDirectory, readTomlFile, resolvePath } from "./utils/file.ts"
-
-type ThinkingLevel = NonNullable<Config["model"]["thinkingLevel"]>
-
-const thinkingLevels = {
-  low: true,
-  medium: true,
-  high: true,
-  xhigh: true,
-  max: true,
-} satisfies Record<ThinkingLevel, true>
-
-function isThinkingLevel(value: string): value is ThinkingLevel {
-  return Object.hasOwn(thinkingLevels, value)
-}
+import { ensureDirectory, readTomlFile, resolvePath } from "../utils/file.ts"
+import { type Config, ConfigSchema, ThinkingLevelSchema } from "./types.ts"
 
 async function readConfig(filePath: string): Promise<Config> {
   const config = await readTomlFile(filePath, ConfigSchema)
@@ -24,8 +12,8 @@ async function readConfig(filePath: string): Promise<Config> {
   if (!thinkingLevel?.trim()) {
     return { ...config, model }
   }
-  if (!isThinkingLevel(thinkingLevel)) {
-    throw new Error(`Invalid model.thinkingLevel in "${filePath}": expected ${Object.keys(thinkingLevels).join(", ")}`)
+  if (!Value.Check(ThinkingLevelSchema, thinkingLevel)) {
+    throw new Error(`Invalid model.thinkingLevel in "${filePath}": expected ${ThinkingLevels.join(", ")}`)
   }
   return { ...config, model: { ...model, thinkingLevel } }
 }
@@ -43,7 +31,7 @@ export async function loadConfig(configFilePath: string): Promise<Config> {
 
   await ensureDirectory(dirname(filePath))
   const config: Config = {
-    model: { id: "gpt-4o", provider: "openai", apiKey: "" },
+    model: { id: "gpt-4o", provider: "openai" },
   }
   try {
     // 仅创建缺失文件，保留其他进程已创建的配置。

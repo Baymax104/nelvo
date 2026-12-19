@@ -1,12 +1,14 @@
 import { type TUI } from "@earendil-works/pi-tui"
-import type { Agent, AgentEvent } from "@nelvo/agent"
+import type { AgentRuntime, RuntimeEvent } from "@nelvo/runtime"
 import { App } from "./app.ts"
 import { terminalText } from "./utils/text.ts"
 
 // 调用方负责 TUI 的启动和停止。返回的函数解除 Agent 订阅和输入回调。
 export function attachAgent(
     tui: TUI,
-    agent: Pick<Agent, "prompt" | "subscribe">,
+    agent: Pick<AgentRuntime, "prompt"> & {
+        events$: { subscribe(next: (event: RuntimeEvent) => void): { unsubscribe(): void } }
+    },
     {cwd, modelId}: {cwd: string; modelId: string},
 ): () => void {
     let disposed = false
@@ -22,7 +24,7 @@ export function attachAgent(
         status.showStatus(`运行失败 · ${terminalText(message)}`, messages.hasReply, true)
     }
 
-    function handleEvent(event: AgentEvent): void {
+    function handleEvent(event: RuntimeEvent): void {
         if (disposed) {
             return
         }
@@ -61,18 +63,19 @@ export function attachAgent(
                 messages.startTool(event.toolCall)
                 break
             case "tool_execute_end":
-                messages.finishTool(event.toolCall.id, event.toolResult)
+                messages.finishTool(event.toolCall.id, {...event.toolResult, data: event.data?.changes})
                 break
             case "run_end": {
-                const labels = {completed: "", maxTurns: "已达到最大轮数", error: "运行失败"}
+                if (event.finishReason === "error") {
+                    showError(event.error)
+                    break
+                }
+                const labels = {completed: "", maxTurns: "已达到最大轮数", cancelled: "已取消"}
                 messages.discardDraft()
                 messages.failPendingTools()
                 status.showStatus(labels[event.finishReason], messages.hasReply)
                 break
             }
-            case "error":
-                showError(event.error)
-                break
             default:
                 return
         }
@@ -100,13 +103,13 @@ export function attachAgent(
         }
     }
 
-    const unsubscribe = agent.subscribe(handleEvent)
+    const subscription = agent.events$.subscribe(handleEvent)
     return () => {
         if (disposed) {
             return
         }
         disposed = true
         dispose()
-        unsubscribe()
+        subscription.unsubscribe()
     }
 }

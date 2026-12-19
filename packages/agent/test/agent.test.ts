@@ -58,7 +58,7 @@ test("所有重试使用注入流并保留最终错误", async (t) => {
   let calls = 0
   const custom: StreamFunction = async function* () {
     calls++
-    throw cause
+    yield Promise.reject(cause)
   }
   const agent = new Agent(config({ id: "m", provider: "p", api: "openai-completions", baseUrl: "" }), custom)
   t.after(() => agent.dispose())

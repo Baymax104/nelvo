@@ -55,7 +55,7 @@ export class AcpAgent {
       this.sessions.set(session.id, session)
       return {
         sessionId: session.id,
-        configOptions: session.configOptions,
+        configOptions: session.buildConfigOptions(),
       }
     } finally {
       this.pendingSessions.delete(creating)

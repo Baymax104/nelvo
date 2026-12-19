@@ -91,6 +91,137 @@ test("关闭会话立即移除 ID，Agent 与关闭请求都等待 Runtime 释�
   }
 })
 
+test("session/new 按 Provider 分组并保留同名模型、显示名称和完整模型 ID", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "nelvo-model-options-"))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await writeFile(join(cwd, "config.toml"), '[model]\nprovider = "openai"\nid = "org/shared"')
+  await writeFile(join(cwd, "models.toml"), `
+[providers.openai]
+models = [{ id = "org/shared", name = "Shared" }]
+[providers.local]
+api = "openai-completions"
+baseUrl = "https://local.example.invalid/v1"
+models = [{ id = "org/shared" }, { id = "other" }]
+`)
+  const agent = new AcpAgent(cwd)
+  t.after(() => agent.dispose())
+  const getOption = async (auth: string) => {
+    await writeFile(join(cwd, "auth.toml"), auth)
+    const result = await agent.newSession({ cwd, mcpServers: [] }, client)
+    return result.configOptions?.find((item) => item.id === "model")
+  }
+  assert.equal(await getOption(""), undefined)
+  const localAuth = '[local]\napiKey = "second"'
+  const local = {
+    group: "local", name: "local",
+    options: [
+      { value: "local/org/shared", name: "org/shared" },
+      { value: "local/other", name: "other" },
+    ],
+  }
+  for (const authenticated of [false, true]) {
+    const option = await getOption(authenticated ? localAuth + '\n[openai]\napiKey = "first"' : localAuth)
+    assert.ok(option?.type === "select")
+    assert.equal(option.category, "model")
+    assert.equal(option.currentValue, "openai/org/shared")
+    assert.equal(option.options.length, 2)
+    assert.deepEqual(option.options.find((group) => "group" in group && group.group === "local"), local)
+    const openai = option.options.find((group) => "group" in group && group.group === "openai")
+    assert.deepEqual(openai, {
+      group: "openai", name: "openai",
+      options: [{ value: "openai/org/shared", name: authenticated ? "Shared" : "org/shared (No API Key)" }],
+    })
+  }
+})
+
+test("模型切换区分同名模型和含斜杠的 Provider，联动档位且隔离会话", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "nelvo-switch-"))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const config = '[model]\nprovider = "openai"\nid = "org/shared"\nthinkingLevel = "high"'
+  await writeFile(join(cwd, "config.toml"), config)
+  await writeFile(join(cwd, "auth.toml"), '[openai]\napiKey="a"\n[local]\napiKey="b"\n["local/org"]\napiKey="c"')
+  await writeFile(join(cwd, "models.toml"), `
+[providers.openai]
+models = [{ id = "org/shared", thinkingLevels = ["low", "high"] }]
+[providers.local]
+api = "openai-completions"
+baseUrl = "https://local.example.invalid/v1"
+models = [{ id = "org/shared", thinkingLevels = ["low"] }]
+[providers."local/org"]
+api = "openai-completions"
+baseUrl = "https://other.example.invalid/v1"
+models = [{ id = "shared", thinkingLevels = [] }]
+[providers.locked]
+api = "openai-completions"
+baseUrl = "https://locked.example.invalid/v1"
+models = [{ id = "shared" }]
+`)
+  const notify = t.mock.fn(client.notify)
+  const create = async () => {
+    const session = await AcpSession.create(cwd, cwd, { ...client, notify })
+    t.after(() => session.dispose())
+    return session
+  }
+  const session = await create()
+  const other = await create()
+  const original = other.buildConfigOptions()
+  const set = (value: string, configId = "model") =>
+    session.setConfigOption({ sessionId: session.id, configId, value })
+  const switched = await set("local/org/shared")
+  assert.equal(switched.configOptions.find((it) => it.id === "model")?.currentValue, "local/org/shared")
+  const level = switched.configOptions.find((it) => it.id === "thinking_level")
+  assert.ok(level?.type === "select")
+  assert.equal(level.currentValue, "default")
+  assert.deepEqual(level.options, [{ value: "default", name: "Default" }, { value: "low", name: "Low" }])
+  for (const value of ["locked/shared", "missing", "local/unknown"]) {
+    await assert.rejects(set(value), { code: -32602 })
+    assert.deepEqual(session.buildConfigOptions(), switched.configOptions)
+  }
+  await assert.rejects(set("high", "thinking_level"), { code: -32602 })
+  await set("low", "thinking_level")
+  const restored = await set("openai/org/shared")
+  assert.equal(restored.configOptions.find((it) => it.id === "thinking_level")?.currentValue, "low")
+  const disabled = await set("local%2Forg/shared")
+  assert.deepEqual(disabled.configOptions.map((it) => [it.id, it.currentValue]), [["model", "local%2Forg/shared"]])
+  assert.deepEqual(other.buildConfigOptions(), original)
+  assert.equal(await readFile(join(cwd, "config.toml"), "utf8"), config)
+  assert.equal(notify.mock.callCount(), 0)
+})
+
+for (const levels of [["low", "high"], []]) {
+  test(`推理档位的展示与校验遵循模型声明 ${JSON.stringify(levels)}`, async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), "nelvo-levels-"))
+    t.after(() => rm(cwd, { recursive: true, force: true }))
+    await writeFile(join(cwd, "config.toml"), '[model]\nprovider = "openai"\nid = "test"')
+    await writeFile(
+      join(cwd, "models.toml"),
+      `[providers.openai]\nmodels = [{ id = "test", thinkingLevels = ${JSON.stringify(levels)} }]`,
+    )
+    const session = await AcpSession.create(cwd, cwd, client)
+    t.after(() => session.dispose())
+    const configId = "thinking_level"
+    const set = (value: string) => session.setConfigOption({ sessionId: session.id, configId, value })
+    const option = () => session.buildConfigOptions().find((item) => item.id === configId)
+    if (!levels.length) {
+      assert.equal(option(), undefined)
+      for (const value of ["default", "low"]) await assert.rejects(set(value), { code: -32602 })
+      return
+    }
+    const initial = option()
+    assert.ok(initial?.type === "select")
+    assert.deepEqual(initial.options, [
+      { value: "default", name: "Default" },
+      { value: "low", name: "Low" },
+      { value: "high", name: "High" },
+    ])
+    await set("high")
+    await assert.rejects(set("medium"), { code: -32602 })
+    assert.equal(option()?.currentValue, "high")
+    await set("default")
+    assert.equal(option()?.currentValue, "default")
+  })
+}
+
 test("推理强度仅修改当前会话，非法输入保留原值，配置文件保持不变", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "nelvo-options-"))
   t.after(() => rm(cwd, { recursive: true, force: true }))
@@ -101,7 +232,7 @@ test("推理强度仅修改当前会话，非法输入保留原值，配置文�
   t.after(() => first.dispose())
   const second = await AcpSession.create(cwd, cwd, client)
   t.after(() => second.dispose())
-  const original = second.configOptions
+  const original = second.buildConfigOptions()
   const params = { sessionId: first.id, configId: "thinking_level" }
   const updated = await first.setConfigOption({ ...params, value: "high" })
   const expected = original.map((item) => item.id === params.configId ? { ...item, currentValue: "high" } : item)
@@ -112,9 +243,9 @@ test("推理强度仅修改当前会话，非法输入保留原值，配置文�
     { ...params, configId: "unknown", value: "medium" },
   ]) {
     await assert.rejects(first.setConfigOption(invalid), { code: -32602 })
-    assert.deepEqual(first.configOptions, expected)
+    assert.deepEqual(first.buildConfigOptions(), expected)
   }
-  assert.deepEqual(second.configOptions, original)
+  assert.deepEqual(second.buildConfigOptions(), original)
   assert.equal(await readFile(file, "utf8"), config)
 })
 

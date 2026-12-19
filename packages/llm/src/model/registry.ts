@@ -58,16 +58,16 @@ export class ModelRegistry {
     models.set(model.id, structuredClone({ ...previous, ...model }))
   }
 
-  getProviders(): readonly ProviderDefinition[] {
+  listProviders(): readonly ProviderDefinition[] {
     return [...this.providers.values()].map((provider) => ({ ...provider }))
   }
 
-  getProvider(id: string): ProviderDefinition | undefined {
+  findProvider(id: string): ProviderDefinition | undefined {
     const provider = this.providers.get(id)
     return provider ? { ...provider } : undefined
   }
 
-  getModels(provider?: string): readonly ModelDefinition[] {
+  listModels(provider?: string): readonly ModelDefinition[] {
     if (provider !== undefined) {
       const models = this.models.get(provider)
       return models ? structuredClone([...models.values()]) : []

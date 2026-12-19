@@ -9,6 +9,7 @@ import {
 import {
     createStream,
     ThinkingLevels,
+    type AuthProvider,
     type ModelDefinition,
     type ModelRef,
     type ModelRegistry,
@@ -37,13 +38,15 @@ import {
 export class AgentRuntime {
   private readonly agent: Agent
   private readonly modelRegistry: ModelRegistry
+  private readonly auth: AuthProvider
   private readonly tools: readonly RuntimeTool[]
   readonly events$: Observable<RuntimeEvent>
 
-  private constructor(agent: Agent, modelRegistry: ModelRegistry, tools: readonly RuntimeTool[]) {
+  private constructor(agent: Agent, modelRegistry: ModelRegistry, auth: AuthProvider, tools: readonly RuntimeTool[]) {
     this.agent = agent
     this.tools = tools
     this.modelRegistry = modelRegistry
+    this.auth = auth
     this.events$ = agent.events$.pipe(
       map((event) => ("runId" in event ? this.toRuntimeRunEvent(event) : event)),
       share(),
@@ -82,7 +85,7 @@ export class AgentRuntime {
     const tools = createTools(context)
     const systemPrompt = await buildSystemPrompt(context, tools, skills)
     const agentConfig: AgentConfig = { systemPrompt, model, tools, options }
-    return new AgentRuntime(new Agent(agentConfig, stream, [], host), modelRegistry, tools)
+    return new AgentRuntime(new Agent(agentConfig, stream, [], host), modelRegistry, auth, tools)
   }
 
   createRun(prompt: string): RuntimeRun {
@@ -144,15 +147,19 @@ export class AgentRuntime {
     }
   }
 
-  get thinkingLevel(): ThinkingLevel | undefined {
+  get currentThinkingLevel(): ThinkingLevel | undefined {
     return this.agent.config.options.thinkingLevel
   }
 
   async setThinkingLevel(level: ThinkingLevel | undefined): Promise<void> {
-    if (level !== undefined && !this.availableThinkingLevels.includes(level)) {
+    if (level !== undefined && !this.supportedThinkingLevels.includes(level)) {
       throw new Error(`Unsupported thinking level "${level}" for the current model.`)
     }
     return this.agent.configure().setOptions({ thinkingLevel: level }).apply()
+  }
+
+  get supportedThinkingLevels(): readonly ThinkingLevel[] {
+    return this.agent.config.model.thinkingLevels ?? [...ThinkingLevels]
   }
 
   get currentModel(): ModelRef {
@@ -165,17 +172,26 @@ export class AgentRuntime {
       throw new Error(`Unknown model "${ref.provider}/${ref.id}".`)
     }
     const model = this.modelRegistry.resolveModel(ref)
-    const currentLevel = this.thinkingLevel
+    const currentLevel = this.currentThinkingLevel
     const levels = model.thinkingLevels ?? ThinkingLevels
     const thinkingLevel = currentLevel !== undefined && levels.includes(currentLevel) ? currentLevel : undefined
     await this.agent.configure().setModel(model).setOptions({ thinkingLevel }).apply()
   }
 
-  get models(): readonly ModelDefinition[] {
-    return this.modelRegistry.getModels()
+  listModels(): readonly ModelDefinition[] {
+    return this.modelRegistry.listModels()
   }
 
-  get availableThinkingLevels(): readonly ThinkingLevel[] {
-    return this.agent.config.model.thinkingLevels ?? [...ThinkingLevels]
+  async listAvailableModels(): Promise<readonly ModelDefinition[]> {
+    const models = this.listModels()
+    const providers = new Set(models.map((it) => it.provider))
+    const available = new Set<string>()
+    const tasks = [...providers].map(async (provider) => {
+      if ((await this.auth.getApiKey(provider))?.trim()) {
+        available.add(provider)
+      }
+    })
+    await Promise.all(tasks)
+    return models.filter((it) => available.has(it.provider))
   }
 }

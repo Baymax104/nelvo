@@ -3,10 +3,11 @@ import {
     type ContentBlock,
     type PromptResponse,
     type SessionConfigOption,
+    type SessionConfigSelectGroup,
     type SetSessionConfigOptionRequest,
     type SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk"
-import { AgentRuntime, loadConfig, requireDirectory } from "@nelvo/runtime"
+import { AgentRuntime, loadConfig, requireDirectory, type ModelDefinition, type ModelRef } from "@nelvo/runtime"
 import { randomUUID } from "node:crypto"
 import { isAbsolute, join } from "node:path"
 import { AcpHost, type AcpClient } from "./host.ts"
@@ -21,15 +22,21 @@ const thinkingLevelOptions = [
   { value: "max", name: "Max" },
 ] as const
 
+function toModelValue(model: ModelRef): string {
+  return `${encodeURIComponent(model.provider)}/${model.id}`
+}
+
 export class AcpSession {
   private readonly host: AcpHost
   private readonly runtime: AgentRuntime
+  private readonly availableModels: readonly ModelDefinition[]
   private currentRun?: AcpRun
   private disposal?: Promise<void>
 
-  private constructor(runtime: AgentRuntime, host: AcpHost) {
+  private constructor(runtime: AgentRuntime, host: AcpHost, availableModels: readonly ModelDefinition[]) {
     this.runtime = runtime
     this.host = host
+    this.availableModels = availableModels
   }
 
   static async create(cwd: string, configDir: string, client: AcpClient): Promise<AcpSession> {
@@ -43,7 +50,13 @@ export class AcpSession {
     const config = await loadConfig(join(configDir, "config.toml"))
     const host = new AcpHost(client, randomUUID())
     const runtime = await AgentRuntime.create(workDir, configDir, config, host)
-    return new AcpSession(runtime, host)
+    try {
+      const availableModels = await runtime.listAvailableModels()
+      return new AcpSession(runtime, host, availableModels)
+    } catch (error) {
+      await runtime.dispose()
+      throw error
+    }
   }
 
   async prompt(prompt: ContentBlock[]): Promise<PromptResponse> {
@@ -86,17 +99,32 @@ export class AcpSession {
     return this.host.sessionId
   }
 
-  get configOptions(): SessionConfigOption[] {
-    return [
-      {
+  buildConfigOptions(): SessionConfigOption[] {
+    const options: SessionConfigOption[] = []
+    const models = this.buildModelOptions()
+    if (models.length > 0) {
+      options.push({
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: toModelValue(this.runtime.currentModel),
+        options: models,
+      })
+    }
+
+    const thinkingLevels = this.buildThinkingLevelOptions()
+    if (thinkingLevels.length > 0) {
+      options.push({
         id: "thinking_level",
         name: "Thinking Level",
         category: "thought_level",
         type: "select",
-        currentValue: this.runtime.thinkingLevel ?? "default",
-        options: [...thinkingLevelOptions],
-      },
-    ]
+        currentValue: this.runtime.currentThinkingLevel ?? "default",
+        options: thinkingLevels,
+      })
+    }
+    return options
   }
 
   async setConfigOption({ configId, value }: SetSessionConfigOptionRequest): Promise<SetSessionConfigOptionResponse> {
@@ -106,17 +134,70 @@ export class AcpSession {
 
     switch (configId) {
       case "thinking_level": {
-        const option = thinkingLevelOptions.find((it) => it.value === value)
+        const option = this.buildThinkingLevelOptions().find((it) => it.value === value)
         if (!option) {
           throw RequestError.invalidParams(undefined, "Invalid thinking level.")
         }
         await this.runtime.setThinkingLevel(option.value === "default" ? undefined : option.value)
         break
       }
+      case "model": {
+        const model = this.availableModels.find((it) => toModelValue(it) === value)
+        if (!model) {
+          throw RequestError.invalidParams(undefined, "Invalid model.")
+        }
+        await this.runtime.setModel(model)
+        break
+      }
       default:
         throw RequestError.invalidParams(undefined, `Unknown config option: ${configId}`)
     }
 
-    return { configOptions: this.configOptions }
+    return { configOptions: this.buildConfigOptions() }
+  }
+
+  private buildThinkingLevelOptions() {
+    const levels = this.runtime.supportedThinkingLevels
+    if (levels.length === 0) {
+      return []
+    }
+    return thinkingLevelOptions.filter((option) => option.value === "default" || levels.includes(option.value))
+  }
+
+  private buildModelOptions(): SessionConfigSelectGroup[] {
+    if (this.availableModels.length === 0) {
+      return []
+    }
+    const groups = new Map<string, SessionConfigSelectGroup>()
+    for (const model of this.availableModels) {
+      let group = groups.get(model.provider)
+      if (!group) {
+        group = {
+          group: model.provider,
+          name: model.provider,
+          options: [],
+        }
+        groups.set(model.provider, group)
+      }
+      group.options.push({
+        value: toModelValue(model),
+        name: model.name ?? model.id,
+      })
+    }
+    const currentModel = this.runtime.currentModel
+    const currentModelValue = toModelValue(currentModel)
+    if (!this.availableModels.some((it) => toModelValue(it) === currentModelValue)) {
+      groups.set(currentModel.provider, {
+        group: currentModel.provider,
+        name: currentModel.provider,
+        options: [
+          {
+            value: currentModelValue,
+            name: `${currentModel.id} (No API Key)`,
+          },
+        ],
+      })
+    }
+    return [...groups.values()]
   }
 }
